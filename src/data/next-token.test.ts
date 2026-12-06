@@ -71,4 +71,27 @@ describe("sampleNextToken", () => {
     expect(last).toBeGreaterThan(0.54 * n)
     expect(last).toBeLessThan(0.57 * n)
   })
+
+  it("finds the same nucleus as sorting, also with equal probabilities", () => {
+    // few distinct values: many ties at the pivots of the quickselect
+    const tiedProbs = Array.from({ length: 5000 }, () => Math.ceil(Math.random() * 20) / 20)
+    const topP = 0.7
+    // reference: the largest probabilities until topP is reached, all equal to the smallest of them
+    const sorted = tiedProbs.toSorted((a, b) => b - a)
+    const target = topP * tiedProbs.reduce((a, b) => a + b, 0)
+    let [cumulative, threshold] = [0, 0]
+    for (const p of sorted) {
+      cumulative += p
+      threshold = p
+      if (cumulative >= target) break
+    }
+    const nucleus = tiedProbs.flatMap((p, token) => (p >= threshold ? [token] : []))
+    for (const r of [0, 0.25, 0.5, 0.75]) {
+      const token = sampleNextToken(tiedProbs, { temperature: 1, topP, random: () => r })
+      expect(tiedProbs[token]).toBeGreaterThanOrEqual(threshold)
+    }
+    expect(sampleNextToken(tiedProbs, { temperature: 1, topP, random: () => 0 })).toBe(nucleus[0])
+    const last = sampleNextToken(tiedProbs, { temperature: 1, topP, random: () => 1 - 1e-12 })
+    expect(last).toBe(nucleus.at(-1))
+  })
 })

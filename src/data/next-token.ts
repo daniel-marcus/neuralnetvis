@@ -15,52 +15,69 @@ export function getSeqPosition(tokens: ArrayLike<number>, tokenizer?: TokenizerT
 // sample the next token from the predicted probabilities, as generate() in ml-notebooks/tweets.py
 // temperature < 1: more conservative (likely words), > 1: more random
 // topP < 1: only sample from the most likely tokens that together cover topP of the probability (nucleus)
+// Runs for every generated token over the whole vocabulary (LFM2.5: 65536): a typed array and plain loops
+// instead of array methods (6 → <1ms per token)
 export function sampleNextToken(
   probs: ArrayLike<number>,
   { temperature = 0.8, topP = 1, excludedTokens = [] as number[], random = Math.random } = {},
 ) {
-  const excluded = new Set(excludedTokens)
-  const weights = Array.from(probs, (p, token) =>
-    excluded.has(token) ? 0 : p ** (1 / temperature),
-  )
+  const weights = new Float64Array(probs.length)
+  const exponent = 1 / temperature
+  for (let token = 0; token < probs.length; token++) weights[token] = probs[token] ** exponent
+  for (const token of excludedTokens) weights[token] = 0
   if (topP < 1) keepNucleus(weights, topP)
-  let threshold = random() * weights.reduce((a, b) => a + b, 0)
-  for (const [token, weight] of weights.entries()) {
-    threshold -= weight
+  let threshold = random() * sum(weights)
+  for (let token = 0; token < weights.length; token++) {
+    threshold -= weights[token]
     if (threshold < 0) return token
   }
   return weights.findLastIndex((w) => w > 0) // rounding errors
 }
 
 // zeroes the weights outside the nucleus: the most likely tokens are kept until they reach topP of the total
-function keepNucleus(weights: number[], topP: number) {
-  const threshold = getNucleusThreshold(weights, topP * weights.reduce((a, b) => a + b, 0))
-  weights.forEach((weight, token) => {
-    if (weight < threshold) weights[token] = 0
-  })
+function keepNucleus(weights: Float64Array, topP: number) {
+  const threshold = getNucleusThreshold(weights, topP * sum(weights))
+  for (let token = 0; token < weights.length; token++) {
+    if (weights[token] < threshold) weights[token] = 0
+  }
 }
 
 // the smallest weight in the nucleus without sorting (GPT-2: 50257 tokens, the nucleus can be thousands):
-// partitions around a random pivot and continues with the side that contains the threshold (weighted quickselect)
-function getNucleusThreshold(weights: number[], target: number) {
+// partitions around a random pivot and continues with the side that contains the threshold (weighted quickselect),
+// in place in a copy of the weights
+function getNucleusThreshold(weights: Float64Array, target: number) {
   if (target <= 0) return 0
-  let values = Float64Array.from(weights)
+  const values = weights.slice()
+  let [start, end] = [0, values.length] // the range that contains the threshold
   for (;;) {
-    const pivot = values[Math.floor(Math.random() * values.length)]
-    const [upper, lower] = [new Float64Array(values.length), new Float64Array(values.length)]
-    let [numUpper, numLower, upperSum, pivotSum] = [0, 0, 0, 0]
-    for (const value of values) {
+    const pivot = values[start + Math.floor(Math.random() * (end - start))]
+    // [start, upperEnd): larger than the pivot, [upperEnd, i): equal, [lowerStart, end): smaller
+    let [upperEnd, i, lowerStart, upperSum, pivotSum] = [start, start, end, 0, 0]
+    while (i < lowerStart) {
+      const value = values[i]
       if (value > pivot) {
-        upper[numUpper++] = value
+        values[i++] = values[upperEnd]
+        values[upperEnd++] = value
         upperSum += value
-      } else if (value < pivot) lower[numLower++] = value
-      else pivotSum += value
+      } else if (value < pivot) {
+        values[i] = values[--lowerStart]
+        values[lowerStart] = value
+      } else {
+        pivotSum += value
+        i++
+      }
     }
-    if (upperSum >= target) values = upper.subarray(0, numUpper) // the threshold is larger than the pivot
-    else if (upperSum + pivotSum >= target || !numLower) return pivot // (no smaller weights: rounding errors)
+    if (upperSum >= target) end = upperEnd // the threshold is larger than the pivot
+    else if (upperSum + pivotSum >= target || lowerStart === end) return pivot // (no smaller: rounding errors)
     else {
       target -= upperSum + pivotSum // still needed from the smaller weights
-      values = lower.subarray(0, numLower)
+      start = lowerStart
     }
   }
+}
+
+function sum(values: Float64Array) {
+  let total = 0
+  for (let i = 0; i < values.length; i++) total += values[i]
+  return total
 }

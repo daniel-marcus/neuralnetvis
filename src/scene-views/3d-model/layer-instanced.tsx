@@ -45,24 +45,20 @@ export const InstancedLayer = memo(function InstancedLayer(props: InstancedLayer
       </group>
       {hasLabels && (
         <group visible={props.visible}>
-          {Array.from({ length: numNeurons }).map((_, i) => {
-            const position = positions[i]
-            const overrideText =
-              position.isHidden && position.hiddenIdx === 0
-                ? `(+${numNeurons - MAX_OUTPUT_NEURONS} more ...)`
-                : undefined
-            if (position.isHidden && position.hiddenIdx !== 0) return null
-            return (
-              <NeuronLabels
-                key={i}
-                layer={props}
-                neuronIdx={i}
-                position={position.pos}
-                size={meshParams.labelSize}
-                overrideText={overrideText}
-              />
-            )
-          })}
+          {getLabeledNeurons(positions, numNeurons).map((i) => (
+            <NeuronLabels
+              key={i}
+              layer={props}
+              neuronIdx={i}
+              position={positions.get(i).pos}
+              size={meshParams.labelSize}
+              overrideText={
+                i === positions.firstHidden
+                  ? `(+${numNeurons - MAX_OUTPUT_NEURONS} more ...)`
+                  : undefined
+              }
+            />
+          ))}
         </group>
       )}
       {props.layerPos === "output" && <YPointer outputLayer={props} positions={positions} />}
@@ -78,12 +74,25 @@ export function useNeuronSpacing(meshParams: MeshParams) {
 export interface PosObj {
   pos: Pos
   isHidden?: boolean
-  hiddenIdx?: number
 }
 
-// when output layer has more than 10 neurons, only the first 5 are shown
+// Ranked output layers (more than 10 neurons) show only the 5 most active ones, the others are hidden in one
+// slot below them. Their positions are looked up instead of stored: a new ranking (every generated token)
+// changes only the shown ones (GPT-2: 10 of 50257, LFM2.5: of 65536)
+export interface NeuronPositions {
+  get: (neuronIdx: number) => PosObj
+  shown?: number[] // ranked: the shown neurons by rank, undefined: all
+  firstHidden?: number // ranked: the hidden neuron with the label for all hidden ones
+}
+
 const OUTPUT_TRUNC_THRESHOLD = 10
 const MAX_OUTPUT_NEURONS = 5
+
+// ranked: the shown neurons and the label of the hidden ones, otherwise all
+function getLabeledNeurons({ shown, firstHidden }: NeuronPositions, numNeurons: number) {
+  if (!shown) return Array.from({ length: numNeurons }, (_, i) => i)
+  return firstHidden === undefined ? shown : [...shown, firstHidden]
+}
 
 function useNeuronPositions(props: NeuronLayer, meshRef: MeshRef) {
   const { layerPos, meshParams, outputShape, hasColorChannels } = props
@@ -111,21 +120,33 @@ function useNeuronPositions(props: NeuronLayer, meshRef: MeshRef) {
     return new Map(top.map((neuronIdx, rank) => [neuronIdx, rank]))
   }, [layerActivations, shouldSort])
 
-  const positions: PosObj[] = useMemo(() => {
-    const _h = shouldSort ? MAX_OUTPUT_NEURONS + 1 : h
-    const arr = Array.from({ length: h * w * c })
-    let hiddenIdx = -1
-    return arr.map((_, i) => {
-      let sortedIdx = idxMap ? (idxMap.get(i) ?? MAX_OUTPUT_NEURONS) : i
-      const isHidden = shouldSort && sortedIdx >= MAX_OUTPUT_NEURONS
-      if (isHidden) {
-        sortedIdx = MAX_OUTPUT_NEURONS
-        hiddenIdx++
-      }
-      const pos = getNeuronPos(sortedIdx, layerPos, _h, w, c, spacedSize)
-      return { pos, isHidden, hiddenIdx }
-    })
-  }, [layerPos, spacedSize, h, w, c, idxMap, shouldSort])
+  const numPositions = h * w * c
+  const positions: NeuronPositions = useMemo(() => {
+    if (!shouldSort) {
+      const arr = Array.from({ length: numPositions }, (_, i) => ({
+        pos: getNeuronPos(i, layerPos, h, w, c, spacedSize),
+      }))
+      return { get: (i) => arr[i] }
+    }
+    // slots 0 .. MAX - 1: the shown neurons by rank, slot MAX: all hidden ones
+    const slots = Array.from({ length: MAX_OUTPUT_NEURONS + 1 }, (_, slot) => ({
+      pos: getNeuronPos(slot, layerPos, MAX_OUTPUT_NEURONS + 1, w, c, spacedSize),
+      isHidden: slot === MAX_OUTPUT_NEURONS,
+    }))
+    // without activations: the first neurons
+    const getRank = (i: number) => (idxMap ? idxMap.get(i) : i < MAX_OUTPUT_NEURONS ? i : undefined)
+    const shown = idxMap
+      ? [...idxMap.keys()]
+      : Array.from({ length: MAX_OUTPUT_NEURONS }, (_, i) => i)
+    let firstHidden: number | undefined = 0
+    while (firstHidden < numPositions && getRank(firstHidden) !== undefined) firstHidden++
+    if (firstHidden === numPositions) firstHidden = undefined
+    return {
+      get: (i) => slots[getRank(i) ?? MAX_OUTPUT_NEURONS],
+      shown,
+      firstHidden,
+    }
+  }, [layerPos, spacedSize, h, w, c, numPositions, idxMap, shouldSort])
 
   // has to be useLayoutEffect, otherwise raycasting probably won't work
   // sorted output layer: a new ranking only moves the previously and the newly shown neurons (GPT-2: 10 of
@@ -137,13 +158,15 @@ function useNeuronPositions(props: NeuronLayer, meshRef: MeshRef) {
     const mesh = meshRef.current
     if (!mesh) return
     const layout = `${layerPos}_${spacedSize}_${h}_${w}_${c}`
-    const shown = idxMap && [...idxMap.keys()]
+    const { shown } = positions
     const last = lastUpdate.current
     const lastShown = last?.mesh === mesh && last.layout === layout ? last.shown : undefined
     const isNewRanking = !!shown && !!lastShown
-    const moved = isNewRanking ? new Set([...lastShown, ...shown]) : positions.keys()
+    const moved = isNewRanking
+      ? new Set([...lastShown, ...shown])
+      : Array.from({ length: numPositions }, (_, i) => i)
     for (const i of moved) {
-      tempObj.position.set(...positions[i].pos)
+      tempObj.position.set(...positions.get(i).pos)
       // if (position.isHidden) tempObj.scale.set(0, 0, 0)
       // else tempObj.scale.set(1, 1, 1)
       tempObj.updateMatrix()
@@ -152,7 +175,7 @@ function useNeuronPositions(props: NeuronLayer, meshRef: MeshRef) {
     }
     mesh.instanceMatrix.needsUpdate = true
     lastUpdate.current = { mesh, layout, shown }
-  }, [meshRef, tempObj, positions, idxMap, layerPos, spacedSize, h, w, c])
+  }, [meshRef, tempObj, positions, numPositions, layerPos, spacedSize, h, w, c])
 
   // for measuring (useSize) & raycasting with the new layout. Not when only the ranking changes (output layer):
   // the shown neurons swap places, the bounds stay the same

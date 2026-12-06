@@ -4,11 +4,11 @@ import { useAnimatedPosition } from "@/scene-views/3d-model/utils"
 import { TextLabel } from "./label"
 import { LABEL_COLOR } from "./label"
 import type { NeuronLayer } from "@/neuron-layers/types"
-import type { PosObj } from "./layer-instanced"
+import type { NeuronPositions } from "./layer-instanced"
 
 interface YPointerProps {
   outputLayer: NeuronLayer
-  positions: PosObj[]
+  positions: NeuronPositions
 }
 
 export function YPointer({ outputLayer, positions }: YPointerProps) {
@@ -16,8 +16,8 @@ export function YPointer({ outputLayer, positions }: YPointerProps) {
   const trainingY = useSceneStore((s) => s.sample?.y)
   const showPointer = useSceneStore((s) => s.vis.showPointer)
   if (!showPointer || typeof trainingY !== "number") return null
-  const position = positions[trainingY]
-  if (!position) return null
+  if (trainingY < 0 || trainingY >= outputLayer.numNeurons) return null
+  const position = positions.get(trainingY)
   return <Pointer position={position.pos} color={LABEL_COLOR} size={meshParams.labelSize} />
 }
 
