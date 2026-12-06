@@ -29,7 +29,7 @@ async function run() {
     await new Promise((resolve) => setTimeout(resolve, 2000))
   } catch {
     console.error(
-      `Error: Could not connect to ${PAGEROOT}. \nRun ${bold("pnpm build && pnpm serve")} before executing this script.\n`,
+      `Error: Could not connect to ${PAGEROOT}. \nRun ${bold("pnpm build && pnpm preview")} before executing this script.\n`,
     )
     process.exit(1)
   }
