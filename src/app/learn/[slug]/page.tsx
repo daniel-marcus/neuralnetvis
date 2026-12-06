@@ -2,6 +2,7 @@ import { Lesson } from "@/components/lesson"
 import { lessonPreviews, lessons } from "@/contents"
 import { getOgImgUrl, metadata } from "@/app/metadata"
 import type { Metadata } from "next"
+import { notFound } from "next/navigation"
 
 type Params = Promise<{ slug: string }>
 
@@ -21,7 +22,7 @@ export async function generateMetadata(props: { params: Params }) {
 export default async function LessonPage(props: { params: Params }) {
   const { slug } = await props.params
   const lesson = getLessonFromSlug(slug)
-  if (!lesson) return <div className="relative z-10 p-4">404</div> // TODO: styled 404
+  if (!lesson) notFound()
   const currIdx = lessonPreviews.findIndex((l) => l.slug === lesson.slug)
   const nextLesson = lessonPreviews[currIdx + 1]
   return <Lesson {...lesson} nextLesson={nextLesson} />
