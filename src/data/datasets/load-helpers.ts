@@ -1,5 +1,3 @@
-import * as tf from "@tensorflow/tfjs"
-import { StandardScaler } from "@/data/utils"
 import { fetchMultipleNpzWithProgress } from "@/data/npy-loader"
 
 type NpzArray = Awaited<ReturnType<typeof fetchMultipleNpzWithProgress>>[number]
@@ -66,7 +64,11 @@ export function loadCifarDataset(prefix: string) {
   }
 }
 
-export function scaleFeatures(xTrain: NpzArray, xTest: NpzArray) {
+export async function scaleFeatures(xTrain: NpzArray, xTest: NpzArray) {
+  // Dynamic imports keep tfjs out of the dataset defs' static import graph
+  // (the server-rendered /play/[slug] page imports the dataset defs)
+  const tf = await import("@tensorflow/tfjs")
+  const { StandardScaler } = await import("@/data/utils")
   return tf.tidy(() => {
     const trainXRaw = tf.tensor(xTrain.data, xTrain.shape)
     const scaler = new StandardScaler()

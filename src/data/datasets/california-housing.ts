@@ -41,7 +41,7 @@ async function loadData() {
     ],
     true,
   )
-  const [xTrainScaled, xTestScaled] = scaleFeatures(xTrain, xTest)
+  const [xTrainScaled, xTestScaled] = await scaleFeatures(xTrain, xTest)
   return {
     xTrain: { data: xTrainScaled, shape: xTrain.shape },
     xTrainRaw: xTrain,

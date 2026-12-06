@@ -39,7 +39,7 @@ async function loadData() {
   )
   const xTrainNames = await fetch("/data/auto-mpg/x_train_names.json").then((r) => r.json())
   const xTestNames = await fetch("/data/auto-mpg/x_test_names.json").then((r) => r.json())
-  const [xTrainScaled, xTestScaled] = scaleFeatures(xTrain, xTest)
+  const [xTrainScaled, xTestScaled] = await scaleFeatures(xTrain, xTest)
   return {
     xTrain: { data: xTrainScaled, shape: xTrain.shape },
     xTrainRaw: xTrain,

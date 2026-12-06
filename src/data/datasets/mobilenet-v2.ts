@@ -1,5 +1,3 @@
-import * as tf from "@tensorflow/tfjs"
-import { centerCropResize } from "@/data/utils"
 import { getModelDef } from "@/model/models"
 import type { DatasetDef } from "@/data/types"
 
@@ -40,6 +38,9 @@ function getMobileNet(res: MobileNetRes, targetDevice: DatasetDef["targetDevice"
         "https://upload.wikimedia.org/wikipedia/commons/thumb/8/82/Salford_Cathedral_Memorial_Chapel.jpg/330px-Salford_Cathedral_Memorial_Chapel.jpg",
       ]
       const imgs = await fetchImages(imgUrls)
+      // Dynamic imports keep tfjs out of the dataset defs' static import graph (see load-helpers.ts)
+      const tf = await import("@tensorflow/tfjs")
+      const { centerCropResize } = await import("@/data/utils")
       const xTrainTensor = tf.tidy(() => {
         const imgTensors = imgs.map((img) => centerCropResize(tf.browser.fromPixels(img), res, res))
         const all = tf.stack(imgTensors)
