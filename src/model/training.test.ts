@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeAll } from "vitest"
 import { getSamplesAsBatch, type TensorBatch } from "./training"
-import { dsMnistMock } from "@/data/datasets/_mocks"
+import { dsMnistMock, loadMnistMock } from "@/data/datasets/_mocks"
 import { getSample } from "@/data/sample"
 import * as tf from "@tensorflow/tfjs"
+
+beforeAll(loadMnistMock)
 
 describe("getSamplesAsBatch", () => {
   let result: TensorBatch | undefined

@@ -2,10 +2,12 @@ import { describe, it, expect, beforeAll } from "vitest"
 import * as tf from "@tensorflow/tfjs"
 import { getEvaluation } from "./evaluation"
 import { getDbDataAsTensors, getDsFromDef, loadAndSaveDsData } from "@/data/dataset"
-import { dsMnistMock } from "@/data/datasets/_mocks"
+import { dsMnistMock, loadMnistMock } from "@/data/datasets/_mocks"
 import { autoMpg } from "@/data/datasets/auto-mpg"
 import { tweets } from "@/data/datasets/tweets"
 import type { Dataset, PreprocessFunc } from "@/data/types"
+
+beforeAll(loadMnistMock)
 
 const scale255 = ((x) => x.div(255)) as PreprocessFunc
 
