@@ -1,11 +1,6 @@
 import * as tf from "@tensorflow/tfjs"
-import {
-  Layer,
-  type LayerArgs,
-  type SymbolicTensor,
-} from "@tensorflow/tfjs-layers/dist/engine/topology"
+import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
 import type { Kwargs } from "@tensorflow/tfjs-layers/dist/types"
-import type { LayerVariable } from "@tensorflow/tfjs-layers/dist/variables"
 import { causalAdder, getAttentionInputRange, type CachedKeysValues } from "./multi-head-attention"
 import { rmsNormalize } from "./rms-normalization"
 import type { LayerDef } from "./types"
@@ -36,12 +31,11 @@ export interface RotaryGroupQueryAttentionArgs extends LayerArgs {
   qkNormEpsilon?: number | null // null: no qk-norm
 }
 
-type Input = tf.Tensor | SymbolicTensor
+type Input = tf.Tensor | tf.SymbolicTensor
 const toList = <T>(x: T | T[]) => (Array.isArray(x) ? x : [x])
 const toHeadsFirst = (t: tf.Tensor) => t.transpose([0, 2, 1, 3]) // [B, T, N, H] <-> [B, N, T, H]
 
-// Layer from the ESM files of tfjs-layers, see multi-head-attention.ts
-class RotaryGroupQueryAttentionLayer extends Layer {
+class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
   static className = "RotaryGroupQueryAttention"
   private headDim: number
   private numQueryHeads: number
@@ -50,8 +44,8 @@ class RotaryGroupQueryAttentionLayer extends Layer {
   private qkNormEpsilon: number | null
   // Keras: mha(x, x, use_causal_mask=True), kept on the layer as in Keras3MultiHeadAttentionLayer
   private useCausalMask = false
-  private kernels!: Record<"query" | "key" | "value" | "output", LayerVariable>
-  private norms?: Record<"query" | "key", LayerVariable>
+  private kernels!: Record<"query" | "key" | "value" | "output", tf.LayerVariable>
+  private norms?: Record<"query" | "key", tf.LayerVariable>
   private rope?: { cos: tf.Tensor2D; sin: tf.Tensor2D } // [positions, headDim], see getRope
   private seqLen = 0 // of the model input, if fixed: the size of the RoPE table
 
@@ -133,7 +127,7 @@ class RotaryGroupQueryAttentionLayer extends Layer {
     const [h, nq, nkv] = [this.headDim, this.numQueryHeads, this.numKeyValueHeads]
     const offset = cached?.key.shape[2] ?? 0 // position of the first query
     const flat = x.reshape([-1, dim])
-    const project = (kernel: LayerVariable, heads: number) =>
+    const project = (kernel: tf.LayerVariable, heads: number) =>
       flat.matMul(kernel.read().reshape([dim, heads * h])).reshape([batch, numQueries, heads, h])
     let [q, k] = [project(this.kernels.query, nq), project(this.kernels.key, nkv)]
     const v = project(this.kernels.value, nkv)

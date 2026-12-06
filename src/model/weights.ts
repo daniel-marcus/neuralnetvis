@@ -1,11 +1,10 @@
 import * as tf from "@tensorflow/tfjs"
-import type { Layer } from "@tensorflow/tfjs-layers/dist/exports_layers"
 import type { WeightsBiases } from "./types"
 
 // cache for the last layer only (hovering / selecting neurons of the same layer), weights can be large
-let cached: { layer: Layer; dataIds: object[]; result: WeightsBiases } | undefined
+let cached: { layer: tf.layers.Layer; dataIds: object[]; result: WeightsBiases } | undefined
 
-export function getLayerWeights(layer: Layer) {
+export function getLayerWeights(layer: tf.layers.Layer) {
   // variables get a new dataId when their value changes (training, setWeights)
   const dataIds = layer.weights.map((w) => w.read().dataId)
   if (cached?.layer === layer && cached.dataIds.length === dataIds.length) {
@@ -26,10 +25,12 @@ const MAX_CACHED_WEIGHTS = 1_000_000 // larger kernels: read the weights of sing
 
 type NeuronWeights = { weights?: number[]; bias?: number }
 
-let cachedNeuron: { layer: Layer; dataId: object; idx: number; result: NeuronWeights } | undefined
+let cachedNeuron:
+  | { layer: tf.layers.Layer; dataId: object; idx: number; result: NeuronWeights }
+  | undefined
 
 // weights and bias of a single neuron / filter
-export function getNeuronWeights(layer: Layer, idx: number): NeuronWeights {
+export function getNeuronWeights(layer: tf.layers.Layer, idx: number): NeuronWeights {
   const kernel = layer.weights[0]?.read()
   if (!kernel || kernel.size <= MAX_CACHED_WEIGHTS) {
     const { weights, biases } = getLayerWeights(layer)

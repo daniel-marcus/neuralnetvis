@@ -1,8 +1,7 @@
-import { CustomCallback, getBackend, nextFrame } from "@tensorflow/tfjs"
+import { CustomCallback, dispose, getBackend, nextFrame, type Scalar } from "@tensorflow/tfjs"
 import throttle from "lodash.throttle"
 import { useGlobalStore, isDebug, getScene } from "@/store"
 import { getModelEvaluation } from "./evaluation"
-import { resolveScalarsInLogs, type UnresolvedLogs } from "@tensorflow/tfjs-layers/dist/logs"
 import type { TypedParams } from "./types"
 
 export class UpdateCb extends CustomCallback {
@@ -148,4 +147,16 @@ export class DebugCb extends CustomCallback {
       },
     })
   }
+}
+
+type UnresolvedLogs = Record<string, number | Scalar>
+
+// replaces the scalars in the logs with their values, in place (as resolveScalarsInLogs of tfjs-layers)
+async function resolveScalarsInLogs(logs: UnresolvedLogs) {
+  const scalars = Object.entries(logs).filter(
+    (e): e is [string, Scalar] => typeof e[1] !== "number",
+  )
+  const values = await Promise.all(scalars.map(([, scalar]) => scalar.data()))
+  for (const [i, [key]] of scalars.entries()) logs[key] = values[i][0]
+  dispose(scalars.map(([, scalar]) => scalar))
 }

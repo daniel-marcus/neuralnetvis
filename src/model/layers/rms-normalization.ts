@@ -1,6 +1,5 @@
 import * as tf from "@tensorflow/tfjs"
-import { Layer, type LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
-import type { LayerVariable } from "@tensorflow/tfjs-layers/dist/variables"
+import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
 import { getOneToOneInputNids } from "./get-input-nids"
 import type { LayerDef } from "./types"
 
@@ -20,11 +19,10 @@ export interface RMSNormalizationLayerArgs extends LayerArgs {
   epsilon?: number
 }
 
-// Layer from the ESM files of tfjs-layers, see multi-head-attention.ts
-class RMSNormalizationLayer extends Layer {
+class RMSNormalizationLayer extends tf.layers.Layer {
   static className = "RMSNormalization"
   private epsilon: number
-  private scale!: LayerVariable
+  private scale!: tf.LayerVariable
 
   constructor(args: RMSNormalizationLayerArgs = {}) {
     super(args)

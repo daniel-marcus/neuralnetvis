@@ -1,16 +1,5 @@
 import { describe, it, expect } from "vitest"
 import * as tf from "@tensorflow/tfjs"
-// ESM files instead of the CJS bundle, see multi-head-attention.test.ts
-import { input, model as createModel } from "@tensorflow/tfjs-layers/dist/exports"
-import {
-  activation,
-  add,
-  dense,
-  embedding,
-  layerNormalization,
-  multiply,
-} from "@tensorflow/tfjs-layers/dist/exports_layers"
-import type { Layer, SymbolicTensor } from "@tensorflow/tfjs-layers/dist/engine/topology"
 import { MultiHeadAttention } from "./layers/multi-head-attention"
 import { RMSNormalization } from "./layers/rms-normalization"
 import { ZeroPadding1D } from "./layers/zero-padding1d"
@@ -21,43 +10,51 @@ import { IncrementalActivations } from "./incremental-activations"
 const [vocabSize, seqLen, dim] = [11, 8, 8]
 
 // two pre-LN decoder blocks: embedding -> (LN -> attention -> add -> dense -> add) x 2
-// (without PositionEmbedding: it extends the CJS tfjs-layers, see multi-head-attention.test.ts)
 function createDecoder() {
-  const inp = input({ shape: [seqLen], dtype: "int32" })
-  let x = embedding({ inputDim: vocabSize, outputDim: dim }).apply(inp) as SymbolicTensor
+  const inp = tf.input({ shape: [seqLen], dtype: "int32" })
+  let x = tf.layers
+    .embedding({ inputDim: vocabSize, outputDim: dim })
+    .apply(inp) as tf.SymbolicTensor
   for (let i = 0; i < 2; i++) {
-    const h = layerNormalization().apply(x) as SymbolicTensor
+    const h = tf.layers.layerNormalization().apply(x) as tf.SymbolicTensor
     const mha = MultiHeadAttention.constructorFunc({ numHeads: 2, keyDim: 4 })
-    x = add().apply([
-      x,
-      mha.apply([h, h], { useCausalMask: true }) as SymbolicTensor,
-    ]) as SymbolicTensor
-    const ff = dense({ units: dim, activation: "relu" }).apply(x) as SymbolicTensor
-    x = add().apply([x, ff]) as SymbolicTensor
+    x = tf.layers
+      .add()
+      .apply([
+        x,
+        mha.apply([h, h], { useCausalMask: true }) as tf.SymbolicTensor,
+      ]) as tf.SymbolicTensor
+    const ff = tf.layers.dense({ units: dim, activation: "relu" }).apply(x) as tf.SymbolicTensor
+    x = tf.layers.add().apply([x, ff]) as tf.SymbolicTensor
   }
-  const logits = dense({ units: vocabSize }).apply(x) as SymbolicTensor
-  const out = activation({ activation: "softmax" }).apply(logits) as SymbolicTensor
-  return createModel({ inputs: inp, outputs: out }) as unknown as tf.LayersModel
+  const logits = tf.layers.dense({ units: vocabSize }).apply(x) as tf.SymbolicTensor
+  const out = tf.layers.activation({ activation: "softmax" }).apply(logits) as tf.SymbolicTensor
+  return tf.model({ inputs: inp, outputs: out })
 }
 
 // LFM2: a short convolution block (C * conv(B * x), causal) and an attention block (RoPE, GQA, qk-norm), each
 // with a SwiGLU MLP, see ml-notebooks/lfm2.py
-const apply = (layer: Layer, x: SymbolicTensor | SymbolicTensor[]) =>
-  layer.apply(x) as SymbolicTensor
+const apply = (layer: tf.layers.Layer, x: tf.SymbolicTensor | tf.SymbolicTensor[]) =>
+  layer.apply(x) as tf.SymbolicTensor
 
 function createLfm2() {
-  const inp = input({ shape: [seqLen], dtype: "int32" })
-  let x = apply(embedding({ inputDim: vocabSize, outputDim: dim }), inp)
+  const inp = tf.input({ shape: [seqLen], dtype: "int32" })
+  let x = apply(tf.layers.embedding({ inputDim: vocabSize, outputDim: dim }), inp)
   for (const block of ["conv", "attention"]) {
     let h = apply(RMSNormalization.constructorFunc({ epsilon: 1e-5 }), x)
     if (block === "conv") {
-      const [b, c, v] = [0, 1, 2].map(() => apply(dense({ units: dim, useBias: false }), h))
+      const [b, c, v] = [0, 1, 2].map(() =>
+        apply(tf.layers.dense({ units: dim, useBias: false }), h),
+      )
       const padded = apply(
         ZeroPadding1D.constructorFunc({ padding: [2, 0] }),
-        apply(multiply(), [b, v]),
+        apply(tf.layers.multiply(), [b, v]),
       )
       const conv = apply(DepthwiseConv1D.constructorFunc({ kernelSize: 3, useBias: false }), padded)
-      h = apply(dense({ units: dim, useBias: false }), apply(multiply(), [c, conv]))
+      h = apply(
+        tf.layers.dense({ units: dim, useBias: false }),
+        apply(tf.layers.multiply(), [c, conv]),
+      )
     } else {
       const attention = RotaryGroupQueryAttention.constructorFunc({
         headDim: 2,
@@ -65,20 +62,23 @@ function createLfm2() {
         numKeyValueHeads: 2,
         qkNormEpsilon: 1e-5,
       })
-      h = attention.apply([h, h], { useCausalMask: true }) as SymbolicTensor
+      h = attention.apply([h, h], { useCausalMask: true }) as tf.SymbolicTensor
     }
-    x = apply(add(), [x, h])
+    x = apply(tf.layers.add(), [x, h])
     h = apply(RMSNormalization.constructorFunc({ epsilon: 1e-5 }), x)
-    const gate = apply(dense({ units: 2 * dim, activation: "swish", useBias: false }), h)
-    const up = apply(dense({ units: 2 * dim, useBias: false }), h)
-    x = apply(add(), [
+    const gate = apply(tf.layers.dense({ units: 2 * dim, activation: "swish", useBias: false }), h)
+    const up = apply(tf.layers.dense({ units: 2 * dim, useBias: false }), h)
+    x = apply(tf.layers.add(), [
       x,
-      apply(dense({ units: dim, useBias: false }), apply(multiply(), [gate, up])),
+      apply(
+        tf.layers.dense({ units: dim, useBias: false }),
+        apply(tf.layers.multiply(), [gate, up]),
+      ),
     ])
   }
-  const logits = apply(dense({ units: vocabSize }), x)
-  const out = apply(activation({ activation: "softmax" }), logits)
-  return createModel({ inputs: inp, outputs: out }) as unknown as tf.LayersModel
+  const logits = apply(tf.layers.dense({ units: vocabSize }), x)
+  const out = apply(tf.layers.activation({ activation: "softmax" }), logits)
+  return tf.model({ inputs: inp, outputs: out })
 }
 
 const tokens = [3, 1, 4, 1, 5, 9, 2, 6]
@@ -94,7 +94,7 @@ describe.each([
   const outputs = model.layers
     .filter((l) => l.getClassName() !== "ZeroPadding1D")
     .map((l) => l.output as tf.SymbolicTensor)
-  const reference = createModel({ inputs: model.inputs, outputs }) as unknown as tf.LayersModel
+  const reference = tf.model({ inputs: model.inputs, outputs })
 
   // full forward pass vs. incremental: same activations at the text's positions, zeros after it
   function expectSameAsFullPass(activations: tf.Tensor[], text: number[]) {

@@ -1,5 +1,4 @@
 import * as tf from "@tensorflow/tfjs"
-import type { LayersModel } from "@tensorflow/tfjs-layers"
 import {
   getProjections,
   type Projection,
@@ -42,7 +41,7 @@ export class LoraAdapter {
   private _enabled = true
   private _isDetached = false
 
-  constructor(model: LayersModel, config: LoraConfig = DEFAULT_LORA_CONFIG) {
+  constructor(model: tf.LayersModel, config: LoraConfig = DEFAULT_LORA_CONFIG) {
     const { rank, alpha, targets } = config
     const hasQkv = targets.includes("qkv")
     if (hasQkv && targets.some((t) => t === "query" || t === "key" || t === "value")) {
@@ -153,6 +152,6 @@ export class LoraAdapter {
   }
 }
 
-export function attachLora(model: LayersModel, config?: LoraConfig) {
+export function attachLora(model: tf.LayersModel, config?: LoraConfig) {
   return new LoraAdapter(model, config)
 }

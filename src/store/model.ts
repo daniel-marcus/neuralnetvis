@@ -1,5 +1,4 @@
 import type { StateCreator } from "zustand"
-import type { LayersModel } from "@tensorflow/tfjs-layers"
 import type { DataSlice } from "./data"
 import type { VisSlice } from "./vis"
 import type { Evaluation, LayerActivations } from "@/model"
@@ -8,6 +7,7 @@ import type { ActivationStats } from "@/model/activation-stats"
 import type { ViewSlice } from "./view"
 import type { LoraAdapter } from "@/model/lora/adapter"
 import type { LoraTrainer } from "@/model/lora/train"
+import type * as tf from "@tensorflow/tfjs"
 
 export interface LoraState {
   adapter: LoraAdapter
@@ -17,13 +17,13 @@ export interface LoraState {
 export type ModelLoadState = null | "no-weights" | "full"
 
 export interface ModelSlice {
-  model?: LayersModel
+  model?: tf.LayersModel
   isLargeModel?: boolean
   modelLoadState: ModelLoadState
   shouldLoadWeights?: boolean // to enable lazy loading of weights for pretrained models
   setLoadWeights: (shouldLoad: boolean) => void
   skipModelCreate: boolean // flag to skip model creation for loaded models
-  _setModel: (model?: LayersModel, loadState?: ModelLoadState) => void // for internal use; use modelTransition instead
+  _setModel: (model?: tf.LayersModel, loadState?: ModelLoadState) => void // for internal use; use modelTransition instead
 
   layerConfigs: LayerConfigArray | null
   setLayerConfigs: (layerConfigs: LayerConfigArray) => void

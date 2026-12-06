@@ -51,7 +51,6 @@
     "@tensorflow/tfjs": "^4.22.0",
     "@tensorflow/tfjs-backend-wasm": "^4.22.0",
     "@tensorflow/tfjs-backend-webgpu": "^4.22.0",
-    "@tensorflow/tfjs-layers": "^4.22.0",
     "@use-gesture/react": "^10.3.1",
     "figlet": "^1.13.0",
     "idb": "^8.0.4",
@@ -71,6 +70,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
+    "@tensorflow/tfjs-layers": "^4.22.0",
     "@tensorflow/tfjs-node": "^4.22.0",
     "@types/lodash.throttle": "^4.1.9",
     "@types/node": "^26.6.11",

@@ -1,5 +1,4 @@
 import * as tf from "@tensorflow/tfjs"
-import type { LayersModel } from "@tensorflow/tfjs-layers"
 import { parseSafetensors, writeSafetensors, type SafeTensor } from "@/model/safetensors"
 import { attachLora, type LoraAdapter, type LoraConfig, type LoraTarget } from "./adapter"
 
@@ -96,7 +95,7 @@ export async function exportPeft(adapter: LoraAdapter, baseModel?: string) {
 }
 
 // attaches a new adapter with the imported weights: the model must not have an active adapter
-export function importPeft(model: LayersModel, buffer: ArrayBuffer, peftConfig: PeftLoraConfig) {
+export function importPeft(model: tf.LayersModel, buffer: ArrayBuffer, peftConfig: PeftLoraConfig) {
   const { peft_type, r: rank, lora_alpha, use_rslora, use_dora, bias } = peftConfig
   if (peft_type !== "LORA") throw new Error(`LoRA: unsupported PEFT type ${peft_type}`)
   if (use_dora) throw new Error("LoRA: DoRA adapters are not supported")

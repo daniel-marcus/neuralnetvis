@@ -6,7 +6,6 @@ import { attachLora, type LoraAdapter } from "./adapter"
 import { exportPeft, importPeft, PEFT_CONFIG_FILE, PEFT_WEIGHTS_FILE } from "./peft"
 import { loadTrainingWindows } from "./data"
 import { LoraTrainer } from "./train"
-import type { LayersModel } from "@tensorflow/tfjs-layers"
 import type { Dataset } from "@/data/types"
 import type { TrainingConfig } from "@/model/types"
 import type { LoraState } from "@/store/model"
@@ -55,7 +54,7 @@ export function useLora(ds?: Dataset) {
   }, [isLora, setTrainConfig])
 }
 
-function getOrCreateLora(model: LayersModel, learningRate: number): LoraState {
+function getOrCreateLora(model: tf.LayersModel, learningRate: number): LoraState {
   const scene = getScene().getState()
   if (scene.lora) return scene.lora
   const adapter = attachLora(model)
@@ -75,7 +74,7 @@ export async function exportLora(adapter: LoraAdapter, ds?: Dataset) {
 }
 
 // replaces the current adapter (kept if the import fails), the training starts again (new optimizer and logs)
-export async function importLora(model: LayersModel, files: File[]) {
+export async function importLora(model: tf.LayersModel, files: File[]) {
   const weightsFile = files.find((f) => f.name.endsWith(".safetensors"))
   const configFile = files.find((f) => f.name.endsWith(".json"))
   if (!weightsFile || !configFile) {
@@ -104,7 +103,7 @@ export async function importLora(model: LayersModel, files: File[]) {
 }
 
 export async function trainLora(
-  model: LayersModel,
+  model: tf.LayersModel,
   ds: Dataset,
   config: TrainingConfig,
   initialEpoch: number,

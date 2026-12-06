@@ -7,7 +7,6 @@ import { ExtLink } from "@/components/ui-elements/buttons"
 import { useHasLesson } from "@/components/lesson"
 import { useKeyCommand } from "@/utils/key-command"
 import { getLayerDef, layerDefMap } from "./layers"
-import type { Layer } from "@tensorflow/tfjs-layers/dist/exports_layers"
 import type { Dataset, DatasetDef } from "@/data"
 import type { LayerConfigArray, LayerConfigMap } from "@/model/layers/types"
 import type { ModelLoadState, ModelSlice } from "@/store/model"
@@ -306,7 +305,7 @@ class LayerStack {
   constructor(input: tf.SymbolicTensor) {
     this.nodes = [input]
   }
-  add(layer: Layer, inputs: tf.SymbolicTensor[] = [this.last]) {
+  add(layer: tf.layers.Layer, inputs: tf.SymbolicTensor[] = [this.last]) {
     const output = layer.apply(inputs) as tf.SymbolicTensor
     this.nodes.push(output)
   }
@@ -350,7 +349,9 @@ function createModel(ds: DatasetDef, layerConfigs: LayerConfigArray) {
       layerStack.add(layer, [lastNode, ...otherNodes])
     } else if (l.className in layerDefMap) {
       const args = config as LayerConfigMap[typeof l.className]
-      const makeLayer = getLayerDef(l.className)?.constructorFunc as (args: unknown) => Layer
+      const makeLayer = getLayerDef(l.className)?.constructorFunc as (
+        args: unknown,
+      ) => tf.layers.Layer
       if (makeLayer) layerStack.add(makeLayer(args))
     } else {
       console.log("Unknown layer", l)

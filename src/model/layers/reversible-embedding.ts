@@ -1,10 +1,7 @@
 import * as tf from "@tensorflow/tfjs"
-import {
-  getInitializer,
-  serializeInitializer,
-  type Initializer,
-} from "@tensorflow/tfjs-layers/dist/initializers"
+import type { Initializer } from "@tensorflow/tfjs-layers/dist/initializers"
 import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
+import { getInitializer, serializeInitializer } from "./registry"
 import type { LayerDef } from "./types"
 
 // Embedding with tied weights: called a 2nd time at the end of the model, it projects back to the vocabulary

@@ -1,10 +1,5 @@
 import { describe, it, expect } from "vitest"
 import * as tf from "@tensorflow/tfjs"
-// ESM files instead of the CJS bundle, see multi-head-attention.test.ts
-import { input, model as createModel } from "@tensorflow/tfjs-layers/dist/exports"
-import { add, dense, globalAveragePooling1d } from "@tensorflow/tfjs-layers/dist/exports_layers"
-import type { SymbolicTensor } from "@tensorflow/tfjs-layers/dist/engine/topology"
-import type { LayersModel } from "@tensorflow/tfjs-layers"
 import { MultiHeadAttention } from "@/model/layers/multi-head-attention"
 import { parseSafetensors } from "@/model/safetensors"
 import { makeSafetensors } from "@/model/safetensors/test-utils"
@@ -20,24 +15,24 @@ const maxDiff = (a: tf.Tensor, b: tf.Tensor) => a.sub(b).abs().max().dataSync()[
 
 // numBlocks x (self-attention + residual)
 function createModel_() {
-  const inp = input({ shape: [seqLen, dim] })
-  let x = dense({ units: dim }).apply(inp) as SymbolicTensor
+  const inp = tf.input({ shape: [seqLen, dim] })
+  let x = tf.layers.dense({ units: dim }).apply(inp) as tf.SymbolicTensor
   for (let i = 0; i < numBlocks; i++) {
     const attn = MultiHeadAttention.constructorFunc({ numHeads: 2, keyDim: 4 }).apply([
       x,
       x,
-    ]) as SymbolicTensor
-    x = add().apply([x, attn]) as SymbolicTensor
+    ]) as tf.SymbolicTensor
+    x = tf.layers.add().apply([x, attn]) as tf.SymbolicTensor
   }
-  const pooled = globalAveragePooling1d().apply(x) as SymbolicTensor
-  const out = dense({ units: 3 }).apply(pooled) as SymbolicTensor
-  return createModel({ inputs: inp, outputs: out }) as unknown as LayersModel
+  const pooled = tf.layers.globalAveragePooling1d().apply(x) as tf.SymbolicTensor
+  const out = tf.layers.dense({ units: 3 }).apply(pooled) as tf.SymbolicTensor
+  return tf.model({ inputs: inp, outputs: out })
 }
 
 const xs = tf.randomNormal([2, seqLen, dim])
-const predict = (model: LayersModel) => model.predict(xs) as tf.Tensor
+const predict = (model: tf.LayersModel) => model.predict(xs) as tf.Tensor
 
-function randomAdapter(model: LayersModel, config: Partial<LoraConfig> = {}) {
+function randomAdapter(model: tf.LayersModel, config: Partial<LoraConfig> = {}) {
   const adapter = attachLora(model, { rank, alpha: 4, targets: ["qkv", "output"], ...config })
   for (const v of adapter.vars) v.assign(tf.randomNormal(v.shape))
   return adapter
@@ -70,7 +65,7 @@ function peftTensors(
 const randomData = (n: number) => Float32Array.from({ length: n }, () => Math.random() - 0.5)
 
 // the projections are free again (no adapter left on the model)
-function expectNoAdapter(model: LayersModel) {
+function expectNoAdapter(model: tf.LayersModel) {
   attachLora(model).detach()
 }
 

@@ -1,7 +1,7 @@
 import { getFlatIndex, getIndex3d, getNid, getUnits } from "@/neuron-layers/helpers"
 import type { GetInputNidsFunc, GetInputRangeFunc } from "./types"
 import type { Nid } from "@/neuron-layers"
-import type { Layer } from "@tensorflow/tfjs-layers/dist/exports_layers"
+import type * as tf from "@tensorflow/tfjs"
 
 // reusable getInputNids functions
 
@@ -73,7 +73,11 @@ export const getReceptiveFieldInputNids: GetInputNidsFunc = (
 
 // [y, x] of the top left corner of the receptive field in the previous layer
 // can be outside of the previous layer with "same" padding
-export function getReceptiveFieldOrigin(l: Layer, nIdx: number, prevLayer: Layer) {
+export function getReceptiveFieldOrigin(
+  l: tf.layers.Layer,
+  nIdx: number,
+  prevLayer: tf.layers.Layer,
+) {
   const filterSize = getFilterSize(l)
   const strides = (l.getConfig().strides as number[]) ?? [1, 1]
   const outputShape = l.outputShape as number[]
@@ -90,7 +94,7 @@ export function getReceptiveFieldOrigin(l: Layer, nIdx: number, prevLayer: Layer
   }) as [number, number]
 }
 
-function getFilterSize(l: Layer) {
+function getFilterSize(l: tf.layers.Layer) {
   return (
     (l.getConfig().kernelSize as number[]) ??
     (l.getConfig().poolSize as number[]) ??

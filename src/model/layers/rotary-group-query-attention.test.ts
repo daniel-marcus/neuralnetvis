@@ -1,8 +1,5 @@
 import { describe, it, expect } from "vitest"
 import * as tf from "@tensorflow/tfjs"
-// ESM files instead of the CJS bundle, see multi-head-attention.test.ts
-import { input, model as createModel } from "@tensorflow/tfjs-layers/dist/exports"
-import type { Layer, SymbolicTensor } from "@tensorflow/tfjs-layers/dist/engine/topology"
 import type { CachedKeysValues } from "./multi-head-attention"
 import { RotaryGroupQueryAttention } from "./rotary-group-query-attention"
 
@@ -11,7 +8,7 @@ const [ropeMaxWavelength, epsilon] = [100, 1e-5]
 
 const maxDiff = (a: tf.Tensor, b: tf.Tensor) => a.sub(b).abs().max().dataSync()[0]
 
-type AttentionLayer = Layer & {
+type AttentionLayer = tf.layers.Layer & {
   isCausal: boolean
   attendWithCache: (
     x: tf.Tensor,
@@ -20,7 +17,7 @@ type AttentionLayer = Layer & {
 }
 
 function createAttention(qkNorm = true) {
-  const inp = input({ shape: [seqLen, dim] })
+  const inp = tf.input({ shape: [seqLen, dim] })
   const layer = RotaryGroupQueryAttention.constructorFunc({
     headDim,
     numQueryHeads,
@@ -28,9 +25,9 @@ function createAttention(qkNorm = true) {
     ropeMaxWavelength,
     qkNormEpsilon: qkNorm ? epsilon : null,
   }) as AttentionLayer
-  const out = layer.apply([inp, inp], { useCausalMask: true }) as SymbolicTensor // as in Keras: attn(x, x)
+  const out = layer.apply([inp, inp], { useCausalMask: true }) as tf.SymbolicTensor // as in Keras: attn(x, x)
   layer.setWeights(layer.getWeights().map((w) => tf.randomNormal(w.shape))) // incl. random qk-norm scales
-  return { model: createModel({ inputs: inp, outputs: out }), layer }
+  return { model: tf.model({ inputs: inp, outputs: out }), layer }
 }
 
 const rmsNorm = (t: tf.Tensor, scale: tf.Tensor) =>
@@ -38,7 +35,7 @@ const rmsNorm = (t: tf.Tensor, scale: tf.Tensor) =>
 
 // straightforward implementation: each query head i uses key/value head floor(i / groupSize) (repeated),
 // RoPE: features (j, j + headDim / 2) rotated by position / maxWavelength^(2j / headDim)
-function reference(layer: Layer, x: tf.Tensor, qkNorm = true) {
+function reference(layer: tf.layers.Layer, x: tf.Tensor, qkNorm = true) {
   const norm = (t: tf.Tensor, scale: tf.Tensor) => (qkNorm ? rmsNorm(t, scale) : t)
   return tf.tidy(() => {
     const [wq, wk, wv, wo, normQ, normK] = layer.getWeights()
@@ -111,8 +108,8 @@ describe("RotaryGroupQueryAttention", () => {
 
   it("should only support self-attention", () => {
     const { layer } = createAttention()
-    const other = input({ shape: [seqLen, dim] })
-    expect(() => layer.apply([input({ shape: [seqLen, dim] }), other])).toThrow(
+    const other = tf.input({ shape: [seqLen, dim] })
+    expect(() => layer.apply([tf.input({ shape: [seqLen, dim] }), other])).toThrow(
       "only self-attention",
     )
   })

@@ -12,7 +12,6 @@ import type {
   LayerNormalizationLayerArgs,
 } from "@tensorflow/tfjs-layers/dist/layers/normalization"
 import type { RandomRotationLayerArgs } from "./random-rotation"
-import type { Layer } from "@tensorflow/tfjs-layers/dist/exports_layers"
 import type { Nid } from "@/neuron-layers/types"
 import type { DepthwiseConv2DLayerArgs } from "@tensorflow/tfjs-layers/dist/layers/convolutional_depthwise"
 import type { ReLULayerArgs } from "@tensorflow/tfjs-layers/dist/layers/advanced_activations"
@@ -21,11 +20,12 @@ import type { EmbeddingLayerArgs } from "@tensorflow/tfjs-layers/dist/layers/emb
 import type { PositionEmbeddingLayerArgs } from "./position-embedding"
 import type { ReversibleEmbeddingLayerArgs } from "./reversible-embedding"
 import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
-import type { MultiHeadAttentionArgs } from "@tensorflow/tfjs-layers/dist/layers/nlp/multihead_attention"
+import type { MultiHeadAttentionArgs } from "./multi-head-attention"
 import type { RMSNormalizationLayerArgs } from "./rms-normalization"
 import type { ZeroPadding1DLayerArgs } from "./zero-padding1d"
 import type { DepthwiseConv1DLayerArgs } from "./depthwise-conv1d"
 import type { RotaryGroupQueryAttentionArgs } from "./rotary-group-query-attention"
+import type * as tf from "@tensorflow/tfjs"
 
 // TODO: import from tfjs layers?
 export type LayerConfigMap = {
@@ -94,22 +94,22 @@ interface SelectOption<T extends keyof LayerConfigMap> extends BaseOption<T> {
 type ControllableOption<T extends keyof LayerConfigMap> = SliderOption<T> | SelectOption<T>
 
 export type GetInputNidsFunc = (
-  layer: Layer,
+  layer: tf.layers.Layer,
   neuronIdx: number,
-  prevLayer: Layer,
+  prevLayer: tf.layers.Layer,
   prevLayerIdx: number,
   depthwise?: boolean, // for DepthwiseConv2D and MaxPooling2D
 ) => Nid[]
 
 // for inputs that are a contiguous range of neuron indices in the previous layer
 export type GetInputRangeFunc = (
-  layer: Layer,
+  layer: tf.layers.Layer,
   neuronIdx: number,
-  prevLayer: Layer,
+  prevLayer: tf.layers.Layer,
 ) => { start: number; length: number }
 
 export interface LayerDef<T extends keyof LayerConfigMap> {
-  constructorFunc: (args: LayerConfigMap[T]) => Layer
+  constructorFunc: (args: LayerConfigMap[T]) => tf.layers.Layer
   defaultConfig?: LayerConfigMap[T]
   options?: ControllableOption<T>[]
   getInputNids?: GetInputNidsFunc

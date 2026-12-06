@@ -8,10 +8,7 @@ import {
   importKerasModel,
   parseModelObject,
 } from "./import-keras"
-// register the custom layers of the fixture. Not via ./layers: under Node, multi-head-attention.ts loads a 2nd copy
-// of tfjs-layers (ESM) that replaces the registered Dense class (see multi-head-attention.test.ts)
-import "./layers/position-embedding"
-import "./layers/reversible-embedding"
+import "./layers" // registers the custom layers of the fixture
 
 // excerpt from the config.json of a Keras 3 model:
 // x = layers.Embedding(10, 4)(inputs)

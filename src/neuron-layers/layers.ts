@@ -8,7 +8,6 @@ import { getUnits } from "./helpers"
 import { getLayerDef } from "@/model/layers"
 import { getNodeIdx } from "@/model/get-layer-activations"
 import type { InstancedMesh } from "three/webgpu"
-import type { Layer } from "@tensorflow/tfjs-layers/dist/exports_layers"
 import type { GroupRef, LayerPos, NeuronLayer, LayerType } from "./types"
 
 const NO_LAYERS: NeuronLayer[] = []
@@ -46,7 +45,7 @@ function createLayers(model: tf.LayersModel, modelKey: string, options: LayerOpt
   const tfLayers = [...model.layers.entries()].filter(([, tfLayer]) => isVisible(tfLayer))
 
   const layers: NeuronLayer[] = []
-  const layersByTfLayer = new Map<Layer, NeuronLayer>()
+  const layersByTfLayer = new Map<tf.layers.Layer, NeuronLayer>()
   for (const [layerIndex, tfLayer] of tfLayers) {
     const className = tfLayer.getClassName() as LayerType
     const layerPos = getLayerPos(layerIndex, model)
@@ -201,9 +200,9 @@ function getBufferSlots(model: tf.LayersModel, modelKey: string, task?: string):
 
 // the visible layers that feed a layer, in the order of its inputs
 // invisible layers (e.g. Flatten) are skipped: their inputs are used instead
-export function getInputTfLayers(tfLayer: Layer, nodeIdx = getNodeIdx(tfLayer)) {
+export function getInputTfLayers(tfLayer: tf.layers.Layer, nodeIdx = getNodeIdx(tfLayer)) {
   const node = tfLayer.inboundNodes[nodeIdx]
-  const inputLayers = new Set<Layer>()
+  const inputLayers = new Set<tf.layers.Layer>()
   for (const [i, inboundLayer] of (node?.inboundLayers ?? []).entries()) {
     const inboundNodeIdx = node.nodeIndices[i] ?? 0
     // shared layers: only the visualized call is shown, other calls are skipped like invisible layers
@@ -214,11 +213,11 @@ export function getInputTfLayers(tfLayer: Layer, nodeIdx = getNodeIdx(tfLayer)) 
   return [...inputLayers]
 }
 
-function hasInboundLayers(tfLayer: Layer) {
+function hasInboundLayers(tfLayer: tf.layers.Layer) {
   return !!tfLayer.inboundNodes[getNodeIdx(tfLayer)]?.inboundLayers.length
 }
 
-export function isVisible(layer: Layer) {
+export function isVisible(layer: tf.layers.Layer) {
   const className = layer.getClassName()
   const layerDef = getLayerDef(className)
   // the output layer is always visible, even an Activation (e.g. softmax after a tied ReversibleEmbedding)

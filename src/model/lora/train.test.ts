@@ -1,10 +1,5 @@
 import { describe, it, expect } from "vitest"
 import * as tf from "@tensorflow/tfjs"
-// ESM files instead of the CJS bundle, see multi-head-attention.test.ts
-import { input, model as createModel } from "@tensorflow/tfjs-layers/dist/exports"
-import { activation, add, dense, embedding } from "@tensorflow/tfjs-layers/dist/exports_layers"
-import type { SymbolicTensor } from "@tensorflow/tfjs-layers/dist/engine/topology"
-import type { LayersModel } from "@tensorflow/tfjs-layers"
 import { MultiHeadAttention } from "@/model/layers/multi-head-attention"
 import { attachLora } from "./adapter"
 import { makeWindows } from "./data"
@@ -17,16 +12,18 @@ const PAD = 0
 
 // tiny causal language model: embedding -> self-attention (causal) + residual -> logits -> softmax
 function createLanguageModel({ softmax = true } = {}) {
-  const inp = input({ shape: [seqLen], dtype: "int32" })
-  const x = embedding({ inputDim: vocabSize, outputDim: 8 }).apply(inp) as SymbolicTensor
+  const inp = tf.input({ shape: [seqLen], dtype: "int32" })
+  const x = tf.layers
+    .embedding({ inputDim: vocabSize, outputDim: 8 })
+    .apply(inp) as tf.SymbolicTensor
   const mha = MultiHeadAttention.constructorFunc({ numHeads: 2, keyDim: 4 })
-  const attn = mha.apply([x, x], { useCausalMask: true }) as SymbolicTensor
-  const res = add().apply([x, attn]) as SymbolicTensor
-  const logits = dense({ units: vocabSize }).apply(res) as SymbolicTensor
+  const attn = mha.apply([x, x], { useCausalMask: true }) as tf.SymbolicTensor
+  const res = tf.layers.add().apply([x, attn]) as tf.SymbolicTensor
+  const logits = tf.layers.dense({ units: vocabSize }).apply(res) as tf.SymbolicTensor
   const out = softmax
-    ? (activation({ activation: "softmax" }).apply(logits) as SymbolicTensor)
+    ? (tf.layers.activation({ activation: "softmax" }).apply(logits) as tf.SymbolicTensor)
     : logits
-  return createModel({ inputs: inp, outputs: out }) as unknown as LayersModel
+  return tf.model({ inputs: inp, outputs: out })
 }
 
 // a repeating pattern that the model can learn

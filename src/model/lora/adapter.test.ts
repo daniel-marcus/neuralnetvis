@@ -1,11 +1,6 @@
 import { describe, it, expect } from "vitest"
 import * as tf from "@tensorflow/tfjs"
-// ESM files instead of the CJS bundle, see multi-head-attention.test.ts
-import { input, model as createModel } from "@tensorflow/tfjs-layers/dist/exports"
-import { add, dense, globalAveragePooling1d } from "@tensorflow/tfjs-layers/dist/exports_layers"
-import type { Layer, SymbolicTensor } from "@tensorflow/tfjs-layers/dist/engine/topology"
-import type { LayersModel } from "@tensorflow/tfjs-layers"
-import { MultiHeadAttention } from "@/model/layers/multi-head-attention"
+import { MultiHeadAttention, PROJECTION_NAMES } from "@/model/layers/multi-head-attention"
 import { attachLora, type LoraAdapter, type LoraConfig } from "./adapter"
 
 const seqLen = 6
@@ -16,27 +11,24 @@ const numBlocks = 2
 
 const maxDiff = (a: tf.Tensor, b: tf.Tensor) => a.sub(b).abs().max().dataSync()[0]
 
-type AttentionLayer = Layer &
-  Record<"queryDense" | "keyDense" | "valueDense" | "outputDense", Layer>
-
 // numBlocks x (self-attention + residual)
 function createModel_() {
-  const inp = input({ shape: [seqLen, dim] })
-  let x = dense({ units: dim }).apply(inp) as SymbolicTensor
-  const mhas: AttentionLayer[] = []
+  const inp = tf.input({ shape: [seqLen, dim] })
+  let x = tf.layers.dense({ units: dim }).apply(inp) as tf.SymbolicTensor
+  const mhas: tf.layers.Layer[] = []
   for (let i = 0; i < numBlocks; i++) {
-    const mha = MultiHeadAttention.constructorFunc({ numHeads, keyDim }) as AttentionLayer
-    const attn = mha.apply([x, x]) as SymbolicTensor
-    x = add().apply([x, attn]) as SymbolicTensor
+    const mha = MultiHeadAttention.constructorFunc({ numHeads, keyDim })
+    const attn = mha.apply([x, x]) as tf.SymbolicTensor
+    x = tf.layers.add().apply([x, attn]) as tf.SymbolicTensor
     mhas.push(mha)
   }
-  const pooled = globalAveragePooling1d().apply(x) as SymbolicTensor
-  const out = dense({ units: 3 }).apply(pooled) as SymbolicTensor
-  return { model: createModel({ inputs: inp, outputs: out }) as unknown as LayersModel, mhas }
+  const pooled = tf.layers.globalAveragePooling1d().apply(x) as tf.SymbolicTensor
+  const out = tf.layers.dense({ units: 3 }).apply(pooled) as tf.SymbolicTensor
+  return { model: tf.model({ inputs: inp, outputs: out }), mhas }
 }
 
 const xs = tf.randomNormal([2, seqLen, dim])
-const predict = (model: LayersModel) => model.predict(xs) as tf.Tensor
+const predict = (model: tf.LayersModel) => model.predict(xs) as tf.Tensor
 
 // B of the adapter is initialized with zeros: random values to see an effect
 function randomizeB(adapter: LoraAdapter) {
@@ -100,7 +92,8 @@ describe("LoRA adapter", () => {
     adapter.setEnabled(false)
     const get = (key: string) => adapter.weights.get(key)!
     for (const mha of mhas) {
-      for (const name of ["query", "key", "value", "output"] as const) {
+      const weights = mha.getWeights() // kernel and bias per projection
+      for (const [i, name] of PROJECTION_NAMES.entries()) {
         const [A, B] =
           targets.includes("qkv") && name !== "output"
             ? [get(`${mha.name}/qkv/A`), get(`${mha.name}/qkv/B_${name}`)]
@@ -108,13 +101,13 @@ describe("LoRA adapter", () => {
               ? [get(`${mha.name}/${name}/A`), get(`${mha.name}/${name}/B`)]
               : []
         if (!A || !B) continue
-        const kernel = mha[`${name}Dense`].getWeights()[0]
+        const kernel = weights[2 * i]
         const update = A.matMul(B)
           .mul(config.alpha / config.rank)
           .reshape(kernel.shape)
-        const [, bias] = mha[`${name}Dense`].getWeights()
-        mha[`${name}Dense`].setWeights([kernel.add(update), bias])
+        weights[2 * i] = kernel.add(update)
       }
+      mha.setWeights(weights)
     }
     expect(maxDiff(predict(model), withAdapter)).toBeLessThan(1e-5)
     adapter.detach()
@@ -157,11 +150,11 @@ describe("LoRA adapter", () => {
     adapter.setEnabled(true)
     adapter.detach()
 
-    const inp = input({ shape: [dim] })
-    const noAttention = createModel({
+    const inp = tf.input({ shape: [dim] })
+    const noAttention = tf.model({
       inputs: inp,
-      outputs: dense({ units: 2 }).apply(inp) as SymbolicTensor,
+      outputs: tf.layers.dense({ units: 2 }).apply(inp) as tf.SymbolicTensor,
     })
-    expect(() => attachLora(noAttention as unknown as LayersModel)).toThrow("no MultiHeadAttention")
+    expect(() => attachLora(noAttention)).toThrow("no MultiHeadAttention")
   })
 })

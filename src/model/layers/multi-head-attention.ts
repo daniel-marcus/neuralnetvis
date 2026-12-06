@@ -1,214 +1,44 @@
 import * as tf from "@tensorflow/tfjs"
-import { MultiHeadAttention as MultiHeadAttentionLayer } from "@tensorflow/tfjs-layers/dist/layers/nlp/multihead_attention"
-import { Layer, type SymbolicTensor } from "@tensorflow/tfjs-layers/dist/engine/topology"
-import { nameScope } from "@tensorflow/tfjs-layers/dist/common"
-import type { EinsumDense } from "@tensorflow/tfjs-layers/dist/layers/nlp/einsum_dense"
+import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
+import type { Initializer } from "@tensorflow/tfjs-layers/dist/initializers"
 import type { Kwargs } from "@tensorflow/tfjs-layers/dist/types"
 import { getUnits } from "@/neuron-layers/helpers"
+import { getInitializer, serializeInitializer } from "./registry"
 import type { GetInputRangeFunc, LayerDef } from "./types"
 
-type Input = tf.Tensor | SymbolicTensor
-const toList = <T>(x: T | T[]) => (Array.isArray(x) ? x : [x])
-const prod = (dims: number[]) => dims.reduce((a, b) => a * b, 1)
-const toHeadsFirst = (t: tf.Tensor) => t.transpose([0, 2, 1, 3]) // [B, T, N, H] <-> [B, N, T, H]
+// Self-attention as Keras' MultiHeadAttention (mha(x, x), attention over the sequence axis), with the same
+// weights and config (also of tfjs' MultiHeadAttention, which isn't part of the public API of tfjs).
+// The projections are single matMuls (Keras/tfjs: einsum, which tfjs implements as broadcast multiply + sum).
+// reference: https://github.com/keras-team/keras/blob/v3.15.1/keras/src/layers/attention/multi_head_attention.py
 
-type CausalMask = { mask: tf.Tensor; adder: tf.Tensor }
+export interface MultiHeadAttentionArgs extends LayerArgs {
+  numHeads: number
+  keyDim: number
+  valueDim?: number // default: keyDim
+  dropout?: number
+  useBias?: boolean
+  outputShape?: number | number[] | null // only null (the input's last dim)
+  attentionAxes?: number | number[] | null // only the sequence axis: [1] or null
+  kernelInitializer?: string | tf.serialization.ConfigDict
+  biasInitializer?: string | tf.serialization.ConfigDict
+  kernelRegularizer?: unknown // only null
+  biasRegularizer?: unknown // only null
+  activityRegularizer?: unknown // only null
+  kernelConstraint?: unknown // only null
+  biasConstraint?: unknown // only null
+}
+
+type Input = tf.Tensor | tf.SymbolicTensor
+const toList = <T>(x: T | T[]) => (Array.isArray(x) ? x : [x])
+const toHeadsFirst = (t: tf.Tensor) => t.transpose([0, 2, 1, 3]) // [B, T, N, H] <-> [B, N, T, H]
 
 // e.g. LoRA training trims each batch to its longest sample (see toTensors): a new length in almost every step
 const MAX_CAUSAL_MASKS = 4
 
-class Keras3MultiHeadAttentionLayer extends MultiHeadAttentionLayer {
-  // Keras: mha(x, x, use_causal_mask=True). tfjs stores call kwargs on the node (and serializes them),
-  // but predict/evaluate/fit don't pass them to call(), so keep it on the layer
-  private useCausalMask = false
-  // the causal mask only depends on the sequence lengths: computed once instead of in every call
-  // (tfjs: bandPart + the additive mask for the softmax, ~20 kernels per call), the most recently used lengths
-  private causalMasks = new Map<string, CausalMask>()
-
-  get isCausal() {
-    return this.useCausalMask
-  }
-
-  constructor(args: ConstructorParameters<typeof MultiHeadAttentionLayer>[0]) {
-    super(args)
-    // computeCausalMask is private in tfjs' typings, so it can't be overridden as a method
-    const self = this as unknown as {
-      computeCausalMask: (q: tf.Tensor, v?: tf.Tensor) => tf.Tensor
-    }
-    self.computeCausalMask = (query, value) => this.getCausalMask(query, value).mask
-  }
-
-  private getCausalMask(query: tf.Tensor, value?: tf.Tensor) {
-    const [qSeqLength, vSeqLength] = [query.shape[1]!, (value ?? query).shape[1]!]
-    const cacheKey = `${qSeqLength}x${vSeqLength}`
-    let cached = this.causalMasks.get(cacheKey)
-    if (cached) {
-      this.causalMasks.delete(cacheKey) // Map in insertion order: last = most recently used
-    } else {
-      cached = tf.tidy(() => {
-        // lower triangular matrix [1, T, S], as tfjs' computeCausalMask
-        const mask = tf.linalg.bandPart(tf.ones([1, qSeqLength, vSeqLength], "bool"), -1, 0)
-        // [1, 1, T, S] (broadcast over the heads): 0 for attended positions, -1e9 for masked ones,
-        // as in tfjs' Softmax layer with a mask
-        const adder = tf
-          .ones(mask.shape)
-          .sub(mask.cast("float32"))
-          .mul(tf.scalar(-1e9))
-          .expandDims(1)
-        return { mask: tf.keep(mask), adder: tf.keep(adder) }
-      })
-      if (this.causalMasks.size >= MAX_CAUSAL_MASKS) {
-        // safe to dispose: only used within a call, the tape keeps clones of the inputs for the gradients
-        const [oldestKey, oldest] = this.causalMasks.entries().next().value!
-        tf.dispose([oldest.mask, oldest.adder])
-        this.causalMasks.delete(oldestKey)
-      }
-    }
-    this.causalMasks.set(cacheKey, cached)
-    return cached
-  }
-
-  protected maskedSoftmax(attentionScores: tf.Tensor, attentionMask?: tf.Tensor) {
-    const causal = [...this.causalMasks.values()].find(({ mask }) => mask === attentionMask)
-    const isSequenceAttention = attentionScores.rank === 4 && this.attentionAxes.length === 1
-    if (!causal || !isSequenceAttention) return super.maskedSoftmax(attentionScores, attentionMask)
-    return tf.tidy(() => tf.softmax(attentionScores.add(causal.adder))) // [B, N, T, S], softmax over S
-  }
-
-  dispose() {
-    for (const { mask, adder } of this.causalMasks.values()) tf.dispose([mask, adder])
-    this.causalMasks.clear()
-    return super.dispose()
-  }
-
-  // inputs: [query, value, key?] as in Keras 3, or a single tensor for self-attention
-  apply(inputs: Input | Input[], kwargs: Kwargs = {}) {
-    if (kwargs.useCausalMask) this.useCausalMask = true
-    const [query, value, key] = toList(inputs)
-    const isSelfAttention = (!value || value === query) && (!key || key === query)
-    if (!isSelfAttention) return super.apply(query as tf.Tensor, { ...kwargs, value, key })
-    // Self-attention gets a single graph input: with [x, x], tfjs' executor disposes x too early in
-    // predict/evaluate ("Tensor is disposed") and stores tensors in non-serializable kwargs
-    if (!this.builtFromSignature) this.buildFromSignature(query.shape, query.shape, query.shape)
-    return Layer.prototype.apply.call(this, query, kwargs)
-  }
-  call(inputs: tf.Tensor | tf.Tensor[], kwargs: Kwargs = {}) {
-    const [query, value = query, key] = toList(inputs)
-    return super.call(query, { useCausalMask: this.useCausalMask, ...kwargs, value, key })
-  }
-
-  computeOutputShape(inputShape: tf.Shape | [tf.Shape, tf.Shape, tf.Shape | null]) {
-    const isSingleShape = !Array.isArray(inputShape[0])
-    const shape = inputShape as tf.Shape
-    const shapes = inputShape as [tf.Shape, tf.Shape, tf.Shape | null]
-    return super.computeOutputShape(isSingleShape ? [shape, shape, null] : shapes)
-  }
-
-  protected computeAttention(
-    query: tf.Tensor, // [B, T, N, H]
-    key: tf.Tensor, // [B, S, N, H]
-    value: tf.Tensor, // [B, S, N, H]
-    attentionMask?: tf.Tensor,
-    training?: boolean,
-  ): [tf.Tensor, tf.Tensor] {
-    // tfjs implements einsum as broadcast multiply + sum, which materializes [B, N, T, S, H] and is
-    // very slow for longer sequences. Use batched matMul for the common case of one attention axis.
-    const isSequenceAttention = query.rank === 4 && this.attentionAxes.join() === "1"
-    if (!isSequenceAttention) {
-      return super.computeAttention(query, key, value, attentionMask, training)
-    }
-    return tf.tidy(() => {
-      const q = toHeadsFirst(query.mul(1 / Math.sqrt(this.keyDim)))
-      const rawScores = tf.matMul(q, toHeadsFirst(key), false, true) // [B, N, T, S]
-      const scores = this.maskedSoftmax(rawScores, attentionMask) // [B, N, T, S]
-      const dropped = this.dropoutLayer.apply(scores, { training }) as tf.Tensor
-      const output = toHeadsFirst(tf.matMul(dropped, toHeadsFirst(value))) // [B, T, N, H]
-      return [output, scores]
-    })
-  }
-
-  // undefined if not built yet or a projection is computed with einsum (see replaceEinsumWithMatMul)
-  getProjections() {
-    if (!this.builtFromSignature) return
-    const denses = [this.queryDense, this.keyDense, this.valueDense, this.outputDense]
-    const projections = denses.map((d) => (d as unknown as EinsumDenseInternals).projection)
-    if (!projections.every((p) => !!p)) return
-    return Object.fromEntries(PROJECTION_NAMES.map((name, i) => [name, projections[i]])) as Record<
-      ProjectionName,
-      Projection
-    >
-  }
-
-  /**
-   * Self-attention of new positions x [B, T, D] to the cached positions and themselves (KV cache, see
-   * IncrementalActivations). Returns the output [B, T, D] and the keys and values of all positions.
-   */
-  attendWithCache(x: tf.Tensor, cached?: CachedKeysValues) {
-    const project = (dense: EinsumDense) => toHeadsFirst(dense.apply(x) as tf.Tensor) // [B, N, T, H]
-    const [newKey, newValue] = [project(this.keyDense), project(this.valueDense)]
-    const key = cached ? tf.concat([cached.key, newKey], 2) : newKey // [B, N, S, H]
-    const value = cached ? tf.concat([cached.value, newValue], 2) : newValue
-    const query = project(this.queryDense).mul(1 / Math.sqrt(this.keyDim))
-    const scores = tf.matMul(query, key, false, true) // [B, N, T, S]
-    const [numQueries, offset] = [x.shape[1]!, cached?.key.shape[2] ?? 0]
-    const weights = tf.softmax(
-      numQueries > 1 ? scores.add(causalAdder(numQueries, offset)) : scores,
-    )
-    const output = toHeadsFirst(tf.matMul(weights, value)) // [B, T, N, H]
-    return { output: this.outputDense.apply(output) as tf.Tensor, key, value }
-  }
-
-  getAttentionScores(query: tf.Tensor, value = query, key?: tf.Tensor) {
-    // returns [batch, numHeads, queryLength, keyLength]
-    const { useCausalMask } = this
-    return tf.tidy(() => this.callAndReturnAttentionScores(query, { value, key, useCausalMask })[1])
-  }
-
-  buildFromSignature(queryShape: tf.Shape, valueShape: tf.Shape, keyShape: tf.Shape) {
-    // 1. Call the parent method to set up the layer
-    super.buildFromSignature(queryShape, valueShape, keyShape)
-
-    // 2. Build the child layers to create weights
-    nameScope(`${this.name}/query_dense`, () => {
-      this.queryDense.build(queryShape)
-    })
-    nameScope(`${this.name}/key_dense`, () => {
-      this.keyDense.build(keyShape ?? valueShape)
-    })
-    nameScope(`${this.name}/value_dense`, () => {
-      this.valueDense.build(valueShape)
-    })
-    nameScope(`${this.name}/output_dense`, () => {
-      this.outputDense.build([null, null, this.numHeads, this.valueDim]) // ??
-    })
-
-    // 3. Compute the projections with matMul instead of einsum (see computeAttention)
-    for (const dense of [this.queryDense, this.keyDense, this.valueDense, this.outputDense]) {
-      replaceEinsumWithMatMul(dense)
-    }
-
-    // 4. Register the trainable weights
-    this._trainableWeights.push(...this.queryDense.trainableWeights)
-    this._trainableWeights.push(...this.keyDense.trainableWeights)
-    this._trainableWeights.push(...this.valueDense.trainableWeights)
-    this._trainableWeights.push(...this.outputDense.trainableWeights)
-  }
-}
-
-// fields of tfjs' EinsumDense that are private in its typings
-type EinsumDenseInternals = {
-  equation: string
-  activation?: { apply: (x: tf.Tensor) => tf.Tensor }
-  kernel: { read: () => tf.Tensor }
-  bias?: { read: () => tf.Tensor } | null
-  call: (inputs: tf.Tensor | tf.Tensor[]) => tf.Tensor
-  projection?: Projection // set by replaceEinsumWithMatMul
-}
-
 export const PROJECTION_NAMES = ["query", "key", "value", "output"] as const
 export type ProjectionName = (typeof PROJECTION_NAMES)[number]
 
-// a projection computed as a single matMul [n, inDim] x [inDim, outDim] (see replaceEinsumWithMatMul),
+// a projection computed as a single matMul [n, inDim] x [inDim, outDim],
 // delta: added to the matMul result before the bias, e.g. a low-rank update of the kernel (LoRA, see model/lora)
 export interface Projection {
   readonly inDim: number
@@ -217,48 +47,219 @@ export interface Projection {
 }
 export type ProjectionDelta = (x: tf.Tensor2D) => tf.Tensor2D // [n, inDim] -> [n, outDim]
 
-/**
- * The projections ("abc,cde->abde" for query/key/value, "abcd,cde->abe" for the output) contract
- * the last input dims with the first kernel dims, which is a single matMul after reshaping.
- * Other equations keep using einsum.
- */
-function replaceEinsumWithMatMul(dense: EinsumDense) {
-  const layer = dense as unknown as EinsumDenseInternals
-  const [operands, output] = layer.equation.split("->")
-  const [x, kernel] = operands.split(",")
-  const contracted = [...x].filter((c) => kernel.includes(c) && !output.includes(c)).join("")
-  const free = x.slice(0, x.length - contracted.length)
-  const isMatMul =
-    contracted.length > 0 &&
-    x.endsWith(contracted) &&
-    kernel.startsWith(contracted) &&
-    output === free + kernel.slice(contracted.length)
-  if (!isMatMul) return
+type ProjectionWeights = Projection & { kernel: tf.LayerVariable; bias?: tf.LayerVariable }
 
-  const kernelShape = layer.kernel.read().shape
-  const inDim = prod(kernelShape.slice(0, contracted.length))
-  const outDim = prod(kernelShape.slice(contracted.length))
-  const projection: Projection = { inDim, outDim }
-  layer.projection = projection
-
-  layer.call = (inputs: tf.Tensor | tf.Tensor[]) =>
-    tf.tidy(() => {
-      const [input] = toList(inputs)
-      const k = layer.kernel.read()
-      const freeShape = input.shape.slice(0, free.length)
-      const flatInput = input.reshape([-1, inDim]) as tf.Tensor2D
-      let flat = tf.matMul(flatInput, k.reshape([inDim, outDim]))
-      if (projection.delta) flat = flat.add(projection.delta(flatInput))
-      let ret = flat.reshape([...freeShape, ...k.shape.slice(contracted.length)])
-      if (layer.bias) ret = ret.add(layer.bias.read())
-      if (layer.activation) ret = layer.activation.apply(ret)
-      return ret
-    })
+const unsupported = (name: string) => {
+  throw new Error(`MultiHeadAttention: ${name} is not supported`)
 }
 
-// query, key, value and output projections of a MultiHeadAttention layer
-export function getProjections(layer: Layer) {
-  return layer instanceof Keras3MultiHeadAttentionLayer ? layer.getProjections() : undefined
+class MultiHeadAttentionLayer extends tf.layers.Layer {
+  static className = "MultiHeadAttention"
+  private numHeads: number
+  private keyDim: number
+  private valueDim: number
+  private dropout: number
+  private useBias: boolean
+  private kernelInitializer: Initializer
+  private biasInitializer: Initializer
+  private queryShape: tf.Shape | null = null // = key and value shape (self-attention), in the config
+  // Keras: mha(x, x, use_causal_mask=True). tfjs stores call kwargs on the node (and serializes them),
+  // but predict/evaluate/fit don't pass them to call(), so keep it on the layer
+  private useCausalMask = false
+  private projections?: Record<ProjectionName, ProjectionWeights>
+  // the causal mask only depends on the sequence length: computed once instead of in every call, the most
+  // recently used lengths
+  private causalMasks = new Map<number, tf.Tensor>()
+
+  get isCausal() {
+    return this.useCausalMask
+  }
+
+  constructor(args: MultiHeadAttentionArgs) {
+    super(args)
+    if (args.outputShape != null) unsupported("output_shape")
+    const axes = args.attentionAxes == null ? [1] : toList(args.attentionAxes)
+    if (axes.length !== 1 || axes[0] !== 1) unsupported("attention_axes other than [1]")
+    const regularizers = [args.kernelRegularizer, args.biasRegularizer, args.activityRegularizer]
+    if (regularizers.some((r) => r != null)) unsupported("a regularizer")
+    if (args.kernelConstraint != null || args.biasConstraint != null) unsupported("a constraint")
+    this.numHeads = args.numHeads
+    this.keyDim = args.keyDim
+    this.valueDim = args.valueDim ?? args.keyDim
+    this.dropout = args.dropout ?? 0
+    this.useBias = args.useBias ?? true
+    this.kernelInitializer = getInitializer(args.kernelInitializer ?? "glorotUniform")
+    this.biasInitializer = getInitializer(args.biasInitializer ?? "zeros")
+  }
+
+  // weights as the EinsumDense sublayers of Keras/tfjs (in this order, see import-keras.ts and safetensors/gpt2.ts)
+  override build(inputShape: tf.Shape | tf.Shape[]): void {
+    const shape = (Array.isArray(inputShape[0]) ? inputShape[0] : inputShape) as tf.Shape
+    this.queryShape = shape
+    const dim = shape[shape.length - 1] as number
+    const [n, k, v] = [this.numHeads, this.keyDim, this.valueDim]
+    // kernel [inDim..., outDim...], bias [outDim...]
+    const add = (
+      name: ProjectionName,
+      inShape: number[],
+      outShape: number[],
+    ): ProjectionWeights => {
+      const [inDim, outDim] = [inShape, outShape].map((s) => s.reduce((a, b) => a * b, 1))
+      const kernelShape = [...inShape, ...outShape]
+      const kernel = this.addWeight(
+        `${name}_dense/kernel`,
+        kernelShape,
+        "float32",
+        this.kernelInitializer,
+      )
+      const bias = this.useBias
+        ? this.addWeight(`${name}_dense/bias`, outShape, "float32", this.biasInitializer)
+        : undefined
+      return { inDim, outDim, kernel, bias }
+    }
+    this.projections = {
+      query: add("query", [dim], [n, k]),
+      key: add("key", [dim], [n, k]),
+      value: add("value", [dim], [n, v]),
+      output: add("output", [n, v], [dim]),
+    }
+    this.built = true
+  }
+
+  // self-attention only: [x, x] (as in Keras) is a single graph input. With [x, x], tfjs' executor disposes
+  // x too early in predict/evaluate ("Tensor is disposed")
+  override apply(inputs: Input | Input[], kwargs: Kwargs = {}) {
+    if (kwargs.useCausalMask) this.useCausalMask = true
+    const [query, value, key] = toList(inputs)
+    const isSelfAttention = (!value || value === query) && (!key || key === query)
+    if (!isSelfAttention) throw new Error("MultiHeadAttention: only self-attention is supported")
+    return super.apply(query, kwargs)
+  }
+
+  override computeOutputShape(inputShape: tf.Shape | tf.Shape[]) {
+    return (Array.isArray(inputShape[0]) ? inputShape[0] : inputShape) as tf.Shape
+  }
+
+  override call(inputs: tf.Tensor | tf.Tensor[], kwargs: Kwargs = {}): tf.Tensor {
+    return tf.tidy(() => {
+      const x = toList(inputs)[0]
+      return this.attend(x, { causal: this.useCausalMask, training: !!kwargs.training }).output
+    })
+  }
+
+  /**
+   * Self-attention of new positions x [B, T, D] to the cached positions and themselves (KV cache, see
+   * IncrementalActivations), with a causal mask. Returns the output [B, T, D] and the keys and values of all
+   * positions [B, N, S, H].
+   */
+  attendWithCache(x: tf.Tensor, cached?: CachedKeysValues) {
+    const { output, key, value } = this.attend(x, { causal: true, cached })
+    return { output, key, value }
+  }
+
+  // [batch, numHeads, queryLength, keyLength]
+  getAttentionScores(x: tf.Tensor) {
+    return tf.tidy(() => this.attend(x, { causal: this.useCausalMask }).scores)
+  }
+
+  getProjections() {
+    return this.projections as Record<ProjectionName, Projection> | undefined
+  }
+
+  private attend(
+    x: tf.Tensor, // [B, T, D]
+    {
+      causal,
+      cached,
+      training = false,
+    }: { causal: boolean; cached?: CachedKeysValues; training?: boolean },
+  ) {
+    const { query, key, value, output } = this.projections!
+    const [batch, numQueries] = x.shape as [number, number, number]
+    const flat = x.reshape([-1, x.shape[2]!]) as tf.Tensor2D
+    const project = (p: ProjectionWeights, headDim: number) =>
+      toHeadsFirst(projectFlat(p, flat).reshape([batch, numQueries, this.numHeads, headDim])) // [B, N, T, H]
+
+    const [newKey, newValue] = [project(key, this.keyDim), project(value, this.valueDim)]
+    const keys = cached ? tf.concat([cached.key, newKey], 2) : newKey // [B, N, S, H]
+    const values = cached ? tf.concat([cached.value, newValue], 2) : newValue
+    const q = project(query, this.keyDim).mul(1 / Math.sqrt(this.keyDim))
+    let scores = tf.matMul(q, keys, false, true) // [B, N, T, S]
+    const offset = cached?.key.shape[2] ?? 0 // position of the first query
+    if (causal && numQueries > 1) {
+      scores = scores.add(
+        offset ? causalAdder(numQueries, offset) : this.getCausalAdder(numQueries),
+      )
+    }
+    scores = tf.softmax(scores) // over S
+    const dropped = training && this.dropout > 0 ? tf.dropout(scores, this.dropout) : scores
+    const attended = toHeadsFirst(tf.matMul(dropped, values)) // [B, T, N, H]
+    const flatAttended = attended.reshape([-1, this.numHeads * this.valueDim]) as tf.Tensor2D
+    const out = projectFlat(output, flatAttended).reshape([batch, numQueries, -1])
+    return { output: out, key: keys, value: values, scores }
+  }
+
+  // [T, T]
+  private getCausalAdder(length: number) {
+    let adder = this.causalMasks.get(length)
+    if (adder) {
+      this.causalMasks.delete(length) // Map in insertion order: last = most recently used
+    } else {
+      adder = tf.keep(tf.tidy(() => causalAdder(length, 0)))
+      if (this.causalMasks.size >= MAX_CAUSAL_MASKS) {
+        // safe to dispose: only used within a call, the tape keeps clones of the inputs for the gradients
+        const [oldestLength, oldest] = this.causalMasks.entries().next().value!
+        oldest.dispose()
+        this.causalMasks.delete(oldestLength)
+      }
+    }
+    this.causalMasks.set(length, adder)
+    return adder
+  }
+
+  override dispose() {
+    tf.dispose([...this.causalMasks.values()])
+    this.causalMasks.clear()
+    return super.dispose()
+  }
+
+  override getConfig(): tf.serialization.ConfigDict {
+    const config = {
+      numHeads: this.numHeads,
+      keyDim: this.keyDim,
+      valueDim: this.valueDim,
+      dropout: this.dropout,
+      useBias: this.useBias,
+      outputShape: null,
+      attentionAxes: [1],
+      kernelInitializer: serializeInitializer(this.kernelInitializer),
+      biasInitializer: serializeInitializer(this.biasInitializer),
+      kernelRegularizer: null,
+      biasRegularizer: null,
+      activityRegularizer: null,
+      kernelConstraint: null,
+      biasConstraint: null,
+      queryShape: this.queryShape,
+      keyShape: this.queryShape,
+      valueShape: this.queryShape,
+    }
+    return { ...super.getConfig(), ...config }
+  }
+}
+
+// x [n, inDim] -> [n, outDim]
+function projectFlat({ kernel, bias, inDim, outDim, delta }: ProjectionWeights, x: tf.Tensor2D) {
+  let y = tf.matMul(x, kernel.read().reshape([inDim, outDim]))
+  if (delta) y = y.add(delta(x))
+  if (bias) y = y.add(bias.read().reshape([outDim]))
+  return y
+}
+
+// query, key, value and output projections of a MultiHeadAttention layer (undefined if not built yet)
+export function getProjections(layer: tf.layers.Layer) {
+  // not instanceof: classes from the registry may come from another evaluation of this module (tests)
+  const mha = layer as Partial<Pick<MultiHeadAttentionLayer, "getProjections">>
+  return layer.getClassName() === "MultiHeadAttention" ? mha.getProjections?.() : undefined
 }
 
 // keys and values of all positions so far [B, N, S, H]
@@ -285,8 +286,7 @@ export const getAttentionInputRange: GetInputRangeFunc = (l, nIdx, prevLayer) =>
 }
 
 export const MultiHeadAttention: LayerDef<"MultiHeadAttention"> = {
-  // @ts-expect-error with computeOutputShape
-  constructorFunc: (config) => new Keras3MultiHeadAttentionLayer(config),
+  constructorFunc: (config) => new MultiHeadAttentionLayer(config),
   defaultConfig: {
     numHeads: 1,
     keyDim: 32,
@@ -296,4 +296,4 @@ export const MultiHeadAttention: LayerDef<"MultiHeadAttention"> = {
   hasRegionInputsOnly: true, // TODO: connections to the attended positions (attention scores)
 }
 
-tf.serialization.registerClass(Keras3MultiHeadAttentionLayer)
+tf.serialization.registerClass(MultiHeadAttentionLayer)

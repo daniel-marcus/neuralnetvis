@@ -8,7 +8,7 @@ import { isVisible } from "@/neuron-layers/layers"
 import { useHasSample } from "./evaluation/evaluation"
 import { useVisibleLayers } from "./3d-model/model"
 import { ClientOnly } from "@/utils/helpers"
-import type { Layer } from "@tensorflow/tfjs-layers/dist/exports_layers"
+import type * as tf from "@tensorflow/tfjs"
 
 const LayerWheel_ = () => {
   const model = useSceneStore((s) => s.model)
@@ -62,7 +62,7 @@ function useAutoFlatView(isActive = true) {
 }
 
 const layer2WheelItem = (
-  layer: Layer,
+  layer: tf.layers.Layer,
   filterInvisible?: boolean,
   notInVisibleLayers?: boolean,
 ) => ({

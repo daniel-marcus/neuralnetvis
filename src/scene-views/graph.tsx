@@ -7,8 +7,8 @@ import { useFrame, useThree } from "@react-three/fiber"
 import { isVisible } from "@/neuron-layers/layers"
 import { moveCameraTo } from "./3d-model/utils"
 import { defaultState } from "@/utils/initial-state"
-import type { Layer } from "@tensorflow/tfjs-layers/dist/exports_layers"
 import type { GraphMethods } from "r3f-forcegraph"
+import type * as tf from "@tensorflow/tfjs"
 
 const R3fForceGraph = dynamic(() => import("r3f-forcegraph"), { ssr: false })
 
@@ -17,7 +17,7 @@ interface Node {
   className: string
   index: number
   isVisible: boolean
-  layer: Layer
+  layer: tf.layers.Layer
 }
 
 interface Link {
@@ -144,7 +144,7 @@ function getNodeColor(node: Node, focussedLayerIdx?: number) {
 const boxGeometry = new THREE.BoxGeometry(0.25, 1, 1)
 const sphereGeometry = new THREE.SphereGeometry(1, 16, 16)
 
-function createThreeObject(layer: Layer, color: string) {
+function createThreeObject(layer: tf.layers.Layer, color: string) {
   const [, , , depth] = layer.outputShape as Shape
   const hasDepthDim = typeof depth === "number"
   const denseUnits = 1

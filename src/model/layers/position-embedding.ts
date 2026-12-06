@@ -1,10 +1,7 @@
 import * as tf from "@tensorflow/tfjs"
-import {
-  getInitializer,
-  serializeInitializer,
-  type Initializer,
-} from "@tensorflow/tfjs-layers/dist/initializers"
+import type { Initializer } from "@tensorflow/tfjs-layers/dist/initializers"
 import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
+import { getInitializer, serializeInitializer } from "./registry"
 import type { LayerDef } from "./types"
 
 // reference: https://github.com/keras-team/keras-hub/blob/v0.20.0/keras_hub/src/layers/modeling/position_embedding.py

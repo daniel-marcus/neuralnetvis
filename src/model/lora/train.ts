@@ -1,8 +1,4 @@
 import * as tf from "@tensorflow/tfjs"
-// ESM: same Container/SymbolicTensor classes as the model's layers (also in tests, see multi-head-attention.test.ts)
-import { model as createModel } from "@tensorflow/tfjs-layers/dist/exports"
-import type { LayersModel } from "@tensorflow/tfjs-layers"
-import type { SymbolicTensor } from "@tensorflow/tfjs-layers/dist/engine/topology"
 import { getTokenBatches, shuffle, splitWindows, toTensors } from "./data"
 import type { TokenBatch, TokenWindow } from "./data"
 import type { LoraAdapter } from "./adapter"
@@ -28,13 +24,13 @@ export interface LoraTrainCallbacks {
 }
 
 export class LoraTrainer {
-  private readonly logitsModel: LayersModel
+  private readonly logitsModel: tf.LayersModel
   private optimizer: tf.Optimizer
   private _learningRate: number
   readonly seqLen?: number // max. sequence length of the model (null: variable)
 
   constructor(
-    model: LayersModel,
+    model: tf.LayersModel,
     private readonly adapter: LoraAdapter,
     learningRate = 1e-3,
   ) {
@@ -152,13 +148,13 @@ export class LoraTrainer {
 }
 
 // model with the logits as output: input of the softmax output layer (e.g. added in import-keras.ts)
-function getLogitsModel(model: LayersModel) {
+function getLogitsModel(model: tf.LayersModel) {
   const outputLayer = model.outputs[0].sourceLayer
   const isSoftmax =
     outputLayer.getClassName() === "Activation" && outputLayer.getConfig().activation === "softmax"
   if (model.outputs.length !== 1 || !isSoftmax) {
     throw new Error("LoRA: the model needs a softmax output layer")
   }
-  const logits = outputLayer.input as SymbolicTensor
-  return createModel({ inputs: model.inputs, outputs: logits }) as unknown as LayersModel
+  const logits = outputLayer.input as tf.SymbolicTensor
+  return tf.model({ inputs: model.inputs, outputs: logits })
 }

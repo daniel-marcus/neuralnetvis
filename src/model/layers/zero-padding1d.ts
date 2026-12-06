@@ -1,5 +1,5 @@
 import * as tf from "@tensorflow/tfjs"
-import { Layer, type LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
+import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
 import type { LayerDef } from "./types"
 
 // zeros before and after the sequence [batch, steps, features], e.g. padding [kernelSize - 1, 0] before a
@@ -16,8 +16,7 @@ export interface ZeroPadding1DLayerArgs extends LayerArgs {
   padding?: number | [number, number] // [before, after]
 }
 
-// Layer from the ESM files of tfjs-layers, see multi-head-attention.ts
-export class ZeroPadding1DLayer extends Layer {
+export class ZeroPadding1DLayer extends tf.layers.Layer {
   static className = "ZeroPadding1D"
   readonly padding: [number, number]
 

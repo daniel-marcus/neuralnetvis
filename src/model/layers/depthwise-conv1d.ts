@@ -1,10 +1,9 @@
 import * as tf from "@tensorflow/tfjs"
-import { Layer, type LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
-import { getActivation, serializeActivation } from "@tensorflow/tfjs-layers/dist/activations"
+import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
 import type { Activation } from "@tensorflow/tfjs-layers/dist/activations"
 import type { ActivationIdentifier } from "@tensorflow/tfjs-layers/dist/keras_format/activation_config"
-import type { LayerVariable } from "@tensorflow/tfjs-layers/dist/variables"
 import { getNid } from "@/neuron-layers/helpers"
+import { getActivation, serializeActivation } from "./registry"
 import type { GetInputNidsFunc, LayerDef } from "./types"
 
 // a convolution over the steps of a sequence [batch, steps, channels], separately for each channel (filter
@@ -46,15 +45,14 @@ export interface DepthwiseConv1DLayerArgs extends LayerArgs {
 const single = (value: number | number[] | undefined, fallback: number) =>
   Array.isArray(value) ? value[0] : (value ?? fallback)
 
-// Layer from the ESM files of tfjs-layers, see multi-head-attention.ts
-class DepthwiseConv1DLayer extends Layer {
+class DepthwiseConv1DLayer extends tf.layers.Layer {
   static className = "DepthwiseConv1D"
   readonly kernelSize: number
   private depthMultiplier: number
   private activation: Activation
   private useBias: boolean
-  private kernel!: LayerVariable // [kernelSize, channels, depthMultiplier] as in Keras
-  private bias?: LayerVariable // [channels * depthMultiplier]
+  private kernel!: tf.LayerVariable // [kernelSize, channels, depthMultiplier] as in Keras
+  private bias?: tf.LayerVariable // [channels * depthMultiplier]
 
   constructor(args: DepthwiseConv1DLayerArgs) {
     super(args)

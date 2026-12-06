@@ -1,7 +1,7 @@
-import type { Layer } from "@tensorflow/tfjs-layers/dist/exports_layers"
 import type { Index3D, Nid } from "./types"
+import type * as tf from "@tensorflow/tfjs"
 
-export function getUnits(layer: Layer) {
+export function getUnits(layer: tf.layers.Layer) {
   const [, ...dims] = layer.outputShape as number[]
   return dims.reduce((a, b) => a * b, 1)
 }

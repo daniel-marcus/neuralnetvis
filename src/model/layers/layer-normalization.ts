@@ -1,15 +1,18 @@
 import * as tf from "@tensorflow/tfjs"
-import { LayerNormalization as TfjsLayerNormalization } from "@tensorflow/tfjs-layers/dist/layers/normalization"
-import type { LayerVariable } from "@tensorflow/tfjs-layers/dist/variables"
+import type { LayerNormalization as TfjsLayerNormalizationType } from "@tensorflow/tfjs-layers/dist/layers/normalization"
 import { getOneToOneInputNids } from "./get-input-nids"
+import { getTfjsClass, markOwnSubclass } from "./registry"
 import type { LayerDef } from "./types"
 
 // fields of tfjs' LayerNormalization that are private in its typings (axis: resolved to an array in build)
 type LayerNormalizationInternals = {
   axis: number[]
-  gamma: LayerVariable | null
-  beta: LayerVariable | null
+  gamma: tf.LayerVariable | null
+  beta: tf.LayerVariable | null
 }
+
+// tfjs' class (not in the public API, only registered)
+const TfjsLayerNormalization = getTfjsClass<typeof TfjsLayerNormalizationType>("LayerNormalization")
 
 // tfjs tiles mean, variance, gamma and beta to the input shape before batchNormalization (workaround for
 // https://github.com/tensorflow/tfjs/issues/2120). The gradient of tile is a loop of slice + add per repeat:
@@ -38,4 +41,5 @@ export const LayerNormalization: LayerDef<"LayerNormalization"> = {
 }
 
 // replaces tfjs' class for "LayerNormalization" (same className), also when loading models
+markOwnSubclass(BroadcastLayerNormalization)
 tf.serialization.registerClass(BroadcastLayerNormalization)
