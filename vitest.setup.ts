@@ -1,13 +1,13 @@
-// @tensorflow/tfjs-node uses util.isNullOrUndefined etc., which were removed in Node 23
-if (Number(process.versions.node.split(".")[0]) > 22) {
-  throw new Error(`Tests require Node 22 (see .node-version), found ${process.version}`)
-}
-
+import util from "node:util"
 import "fake-indexeddb/auto"
 import "@tensorflow/tfjs-node"
 import { beforeEach, vi } from "vitest"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+
+// @tensorflow/tfjs-node uses util functions that were removed in Node 23
+// (only called at runtime, so adding them after the import is in time)
+Object.assign(util, { isNullOrUndefined: (x: unknown) => x == null, isArray: Array.isArray })
 
 // deterministic randomness: tfjs initializers and random ops are seeded from Math.random
 // reseeded per test, so a test gets the same values no matter which other tests run
