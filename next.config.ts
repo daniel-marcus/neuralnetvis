@@ -8,6 +8,11 @@ const nextConfig: NextConfig = {
   env: {
     APP_VERSION: version,
   },
+  // Don't let `next dev` write managed blocks into AGENTS.md
+  agentRules: false,
+  experimental: {
+    agentUpgrade: false,
+  },
 }
 
 export default nextConfig
