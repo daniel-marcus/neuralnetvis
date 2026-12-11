@@ -10,8 +10,8 @@ export interface TerminalSlice {
   terminal: {
     lines: TerminalLine[]
     history: string[] // executed commands, oldest first
-    pendingRun?: { slug: string; startTime: number } // scene opened via "run" that is still loading
-    fromTerminal: boolean // current scene was opened via "run" -> logo leads back to /terminal
+    pendingRun?: { slug: string; startTime: number } // scene opened via "cd" that is still loading
+    fromTerminal: boolean // current scene was opened via "cd" -> logo leads back to /terminal
     print: (...contents: ReactNode[]) => void
     clear: () => void
     addHistory: (cmd: string) => void

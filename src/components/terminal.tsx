@@ -19,10 +19,11 @@ const SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 const getTerminal = () => useGlobalStore.getState().terminal
 const getScenePath = (slug: string) => `/play/${slug}`
+const HOME_DIRS = ["~", "~/", ".", "./", "..", "../", "/home/guest"] // cd without leaving the terminal
 
 /**
  * Minimal shell on /terminal. Rendered in App (not in the page), so that it can stay on top of
- * the scene while it is loading after "run".
+ * the scene while it is loading after "cd".
  */
 export function Terminal() {
   const pathname = usePathname()
@@ -34,11 +35,11 @@ export function Terminal() {
 }
 
 function useRouteSync(pathname: string) {
-  // runs only when the path changes, not when "run" sets pendingRun while still on /terminal
+  // runs only when the path changes, not when "cd" sets pendingRun while still on /terminal
   useEffect(() => {
     const { pendingRun, fromTerminal, update, print } = getTerminal()
     if (pathname === TERMINAL_PATH) {
-      if (pendingRun) print(<span className="text-muted">run: interrupted</span>) // back / ^C
+      if (pendingRun) print(<span className="text-muted">cd: interrupted</span>) // back / ^C
       update({ pendingRun: undefined, fromTerminal: false })
     } else if (pendingRun && pathname !== getScenePath(pendingRun.slug)) {
       update({ pendingRun: undefined })
@@ -319,6 +320,7 @@ interface Command {
   usage: string
   description: string
   run: (args: string[], router: Router) => void
+  hidden?: boolean // easter eggs: not listed in help, not tab-completed
 }
 
 const commands: Record<string, Command> = {
@@ -339,16 +341,17 @@ const commands: Record<string, Command> = {
       )
     },
   },
-  run: {
-    usage: "run <slug>",
+  cd: {
+    usage: "cd <slug>",
     description: "open a project",
-    run: ([slug], router) => {
+    run: ([arg], router) => {
       const { print, update } = getTerminal()
-      if (!slug) return print("usage: run <slug>")
+      if (!arg || HOME_DIRS.includes(arg)) return // already home
+      const slug = arg.replace(/\/+$/, "") // e.g. "mnist/" from tab completion
       const dsDef = findProject(slug)
       if (!dsDef) {
         return print(
-          `run: no such project: ${slug}`,
+          `cd: no such file or directory: ${slug}`,
           <Hint>type &apos;ls&apos; to list projects</Hint>,
         )
       }
@@ -370,9 +373,10 @@ const commands: Record<string, Command> = {
     usage: "help",
     description: "show this help",
     run: () => {
-      const width = Math.max(...Object.values(commands).map((c) => c.usage.length)) + 4
+      const visible = Object.values(commands).filter((c) => !c.hidden)
+      const width = Math.max(...visible.map((c) => c.usage.length)) + 4
       getTerminal().print(
-        ...Object.values(commands).map((c) => (
+        ...visible.map((c) => (
           <>
             {"  "}
             <span className="text-white">{c.usage.padEnd(width)}</span>
@@ -380,6 +384,64 @@ const commands: Record<string, Command> = {
           </>
         )),
       )
+    },
+  },
+
+  // Easter eggs
+  whoami: {
+    usage: "whoami",
+    description: "print the user name",
+    hidden: true,
+    run: () => getTerminal().print("guest"),
+  },
+  pwd: {
+    usage: "pwd",
+    description: "print the working directory",
+    hidden: true,
+    run: () => getTerminal().print("/home/guest"),
+  },
+  date: {
+    usage: "date",
+    description: "print the date",
+    hidden: true,
+    run: () => getTerminal().print(new Date().toString()),
+  },
+  echo: {
+    usage: "echo [text]",
+    description: "print text",
+    hidden: true,
+    run: (args) => getTerminal().print(args.join(" ").replace(/["']/g, "")),
+  },
+  sudo: {
+    usage: "sudo <command>",
+    description: "run a command as root",
+    hidden: true,
+    run: () =>
+      getTerminal().print(
+        "[sudo] password for guest: ",
+        "guest is not in the sudoers file. This incident will be reported.",
+      ),
+  },
+  rm: {
+    usage: "rm <file>",
+    description: "remove files",
+    hidden: true,
+    run: (args) => {
+      const { print } = getTerminal()
+      const flags = args.filter((a) => a.startsWith("-"))
+      const files = args.filter((a) => !a.startsWith("-"))
+      const isRecursive = flags.some((f) => /^-[a-z]*r/i.test(f) || f === "--recursive")
+      if (!files.length) return print("rm: missing operand")
+      if (isRecursive && files.some((f) => f === "/" || f === "/*")) {
+        if (flags.includes("--no-preserve-root")) {
+          return print("rm: nice try.", <Hint>the neurons are staying where they are</Hint>)
+        }
+        return print(
+          "rm: it is dangerous to operate recursively on '/'",
+          "rm: use --no-preserve-root to override this failsafe",
+        )
+      }
+      print(...files.map((f) => `rm: cannot remove '${f}': Permission denied`))
     },
   },
 }
@@ -398,17 +460,18 @@ function execute(raw: string, router: Router) {
 
 function complete(value: string): { completed: string; options?: string[] } {
   const parts = value.trimStart().split(/\s+/)
+  const isCd = parts[0] === "cd"
   const candidates =
     parts.length === 1
-      ? Object.keys(commands)
-      : parts.length === 2 && parts[0] === "run"
+      ? Object.keys(commands).filter((name) => !commands[name].hidden)
+      : parts.length === 2 && isCd
         ? getProjects().map((d) => d.key)
         : []
   const prefix = parts.at(-1) ?? ""
   const matches = candidates.filter((c) => c.startsWith(prefix))
   const base = parts.slice(0, -1).join(" ")
   const withBase = (word: string) => (base ? `${base} ${word}` : word)
-  if (matches.length === 1) return { completed: `${withBase(matches[0])} ` }
+  if (matches.length === 1) return { completed: `${withBase(matches[0])}${isCd ? "/" : " "}` }
   if (matches.length > 1) {
     const common = commonPrefix(matches)
     if (common.length > prefix.length) return { completed: withBase(common) }
@@ -438,7 +501,7 @@ const Hint = ({ children }: { children: ReactNode }) => (
   <span className="text-muted">{children}</span>
 )
 
-// Loading progress of "run"
+// Loading progress of "cd"
 
 function RunProgress({ slug, onReady }: { slug: string; onReady: () => void }) {
   const scene = useGlobalStore((s) => s.scene)
