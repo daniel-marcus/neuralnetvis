@@ -35,3 +35,8 @@ export const playMetadata: Metadata = {
     images: [{ url: getOgImgUrl("play") }],
   },
 }
+
+export const terminalMetadata: Metadata = {
+  title: `Terminal | ${metadata.title}`,
+  description: "Explore and run neural networks from a minimal terminal shell",
+}

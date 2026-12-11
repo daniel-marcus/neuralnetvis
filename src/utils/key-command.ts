@@ -17,7 +17,7 @@ export function useKeyCommand(key: string, cb: Callback, isActive = true, preven
   }, [key, cb, isActive, preventDefault])
 }
 
-function isEditable(el: Element | null) {
+export function isEditable(el: Element | null) {
   const tagName = el?.tagName.toLowerCase()
   return (
     tagName === "input" || tagName === "textarea" || (el as HTMLElement | null)?.isContentEditable

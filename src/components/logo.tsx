@@ -4,16 +4,19 @@ import { useIsPlayMode } from "./tab-menu"
 import { useHasLesson } from "./lesson"
 import { useIsCoverOpen } from "./cover/cover"
 import { useDomRefs } from "@/utils/dom-refs"
+import { useGlobalStore } from "@/store"
+import { TERMINAL_PATH } from "./terminal"
 
 export const Logo = () => {
   const isPlayMode = useIsPlayMode()
   const hasLesson = useHasLesson()
   const isCoverOpen = useIsCoverOpen()
   const { logoRef } = useDomRefs()
+  const fromTerminal = useGlobalStore((s) => s.terminal.fromTerminal)
   return (
     <Link
       ref={logoRef}
-      href={"/"}
+      href={isPlayMode && fromTerminal ? TERMINAL_PATH : "/"}
       prefetch={false}
       className={`pointer-events-auto text-logo p-main hover:text-white active:text-white ${
         isPlayMode ? "screenshot:hidden" : !hasLesson ? "screenshot:scale-150 origin-top-left" : ""

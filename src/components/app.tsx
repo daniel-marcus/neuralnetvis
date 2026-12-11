@@ -10,6 +10,7 @@ import { LessonOverlayPortal } from "./lesson"
 import { MainCanvas } from "./main-canvas"
 import { TileGrid } from "./tile-grid"
 import { StatusBar } from "./status-bar"
+import { Terminal } from "./terminal"
 import { useSkipCover } from "./cover/cover"
 
 export const App = () => {
@@ -26,6 +27,7 @@ export const App = () => {
       <LessonOverlayPortal />
       <TileGrid />
       <StatusBar />
+      <Terminal />
     </div>
   )
 }
