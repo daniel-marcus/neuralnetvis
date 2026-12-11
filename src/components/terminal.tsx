@@ -347,16 +347,23 @@ const commands: Record<string, Command> = {
     run: ([arg], router) => {
       const { print, update } = getTerminal()
       if (!arg || HOME_DIRS.includes(arg)) return // already home
-      const slug = arg.replace(/\/+$/, "") // e.g. "mnist/" from tab completion
+      const slug = toSlug(arg)
       const dsDef = findProject(slug)
-      if (!dsDef) {
-        return print(
-          `cd: no such file or directory: ${slug}`,
-          <Hint>type &apos;ls&apos; to list projects</Hint>,
-        )
-      }
+      if (!dsDef) return print(`cd: no such file or directory: ${slug}`, LS_HINT)
       update({ pendingRun: { slug: dsDef.key, startTime: Date.now() }, fromTerminal: true })
       router.push(getDsPath(dsDef))
+    },
+  },
+  info: {
+    usage: "info <slug>",
+    description: "show details about a project",
+    run: ([arg]) => {
+      const { print } = getTerminal()
+      if (!arg) return print("usage: info <slug>")
+      const slug = toSlug(arg)
+      const dsDef = findProject(slug)
+      if (!dsDef) return print(`info: no such project: ${slug}`, LS_HINT)
+      print(...getProjectInfo(dsDef))
     },
   },
   ui: {
@@ -464,7 +471,7 @@ function complete(value: string): { completed: string; options?: string[] } {
   const candidates =
     parts.length === 1
       ? Object.keys(commands).filter((name) => !commands[name].hidden)
-      : parts.length === 2 && isCd
+      : parts.length === 2 && (isCd || parts[0] === "info")
         ? getProjects().map((d) => d.key)
         : []
   const prefix = parts.at(-1) ?? ""
@@ -497,8 +504,75 @@ function findProject(slug: string) {
   return getProjects().find((d) => d.key === slug)
 }
 
+const toSlug = (arg: string) => arg.replace(/\/+$/, "") // e.g. "mnist/" from tab completion
+
 const Hint = ({ children }: { children: ReactNode }) => (
   <span className="text-muted">{children}</span>
+)
+
+const LS_HINT = <Hint>type &apos;ls&apos; to list projects</Hint>
+
+// Project info
+
+const INFO_KEY_WIDTH = 11
+const MAX_LIST_ITEMS = 6
+
+function getProjectInfo(d: DatasetDef): ReactNode[] {
+  const { model } = d
+  const rows: [string, ReactNode][] = [
+    ["type", d.isModelDs ? "model" : "dataset"],
+    ["task", d.task === "nextToken" ? "next-token prediction" : d.task],
+    ["input", formatInput(d)],
+    ["output", formatOutput(d)],
+  ]
+  if (d.tokenizerName) rows.push(["tokenizer", d.tokenizerName])
+  if (model) rows.push(["model", `${model.name ?? model.key} v${model.version}`])
+  if (model?.sourceUrl) rows.push(["source", <Link key="source" href={model.sourceUrl} />])
+  if (d.loraTraining) rows.push(["training", "LoRA adapters on your own texts"])
+  rows.push(["version", d.version.toISOString().slice(0, 10)])
+  rows.push(["about", <Link key="about" href={d.aboutUrl} />])
+  return [
+    <>
+      <span className="text-white font-bold">{d.name}</span>
+      <span className="text-muted"> — </span>
+      {d.description}
+    </>,
+    ...rows.map(([key, value]) => (
+      <>
+        {"  "}
+        <span className="text-muted">{key.padEnd(INFO_KEY_WIDTH)}</span>
+        {value}
+      </>
+    )),
+  ]
+}
+
+function formatInput(d: DatasetDef) {
+  if (d.task === "nextToken") return `${d.inputDims[0]} tokens (context length)`
+  const dims = d.inputDims.join("×")
+  if (!d.inputLabels?.length) return dims
+  return `${pluralize(d.inputLabels.length, "feature")}: ${formatList(d.inputLabels)}`
+}
+
+function formatOutput(d: DatasetDef) {
+  if (d.task === "nextToken") return "token probabilities over the vocabulary"
+  const labels = d.outputLabels
+  const noun = d.task === "classification" ? "class" : "value"
+  return `${pluralize(labels.length, noun)}: ${formatList(labels)}`
+}
+
+const pluralize = (n: number, noun: string) =>
+  `${n} ${n === 1 ? noun : noun.endsWith("s") ? `${noun}es` : `${noun}s`}`
+
+function formatList(items: string[]) {
+  const shown = items.slice(0, MAX_LIST_ITEMS).join(", ")
+  return items.length > MAX_LIST_ITEMS ? `${shown}, …` : shown
+}
+
+const Link = ({ href }: { href: string }) => (
+  <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+    {href}
+  </a>
 )
 
 // Loading progress of "cd"
