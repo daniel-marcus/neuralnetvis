@@ -60,7 +60,10 @@ export async function fetchWithProgress(
 export function withProgress(response: Response, path: string, onProgress?: OnProgressCb) {
   const contentLength = response.headers.get("Content-Length")
   if (!contentLength || !response.body) {
-    console.error("Content-Length header or body not available.")
+    // next dev serves static files compressed + chunked, without Content-Length: no progress then
+    if (process.env.NODE_ENV !== "development") {
+      console.error("Content-Length header or body not available.")
+    }
     return response
   }
   const totalBytes = parseInt(contentLength, 10)
