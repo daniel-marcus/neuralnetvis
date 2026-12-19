@@ -9,6 +9,7 @@ import {
 } from "@/agent/turn"
 import { Spinner, useFrame } from "../tui"
 import { Hint } from "./commands"
+import { DiffView } from "./diff-view"
 import { Markdown } from "./markdown"
 import type { ChatResult, ToolCall } from "@/agent/types"
 
@@ -79,12 +80,25 @@ const StepView = ({ step }: { step: Step }) => {
       )}
       {text && <Markdown text={text} />}
       {step.toolRuns.map((run, i) => (
-        <div key={i}>
-          <span className="text-marker">⚙</span> <Call call={run.call} />
-          <ToolResult run={run} />
-        </div>
+        <ToolRunView key={i} run={run} />
       ))}
     </>
+  )
+}
+
+const DIFF_ARGS = ["old_text", "new_text"] // already visible in the diff
+
+const ToolRunView = ({ run }: { run: ToolRun }) => {
+  const { call, diff } = run
+  const hasDiff = !!diff?.length
+  const args = Object.entries(call.args).filter(([key]) => !hasDiff || !DIFF_ARGS.includes(key))
+  return (
+    <div>
+      <span className="text-marker">⚙</span>{" "}
+      <Call call={{ name: call.name, args: Object.fromEntries(args) }} />
+      <ToolResult run={run} />
+      {hasDiff && <DiffView hunks={diff} />}
+    </div>
   )
 }
 

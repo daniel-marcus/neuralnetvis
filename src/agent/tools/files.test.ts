@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { files } from "../files"
+import { ToolOutput } from "../tool-output"
 import { editFile, listFiles, readFile, writeFile } from "./files"
 
 beforeEach(() => files.clear()) // shared by all test files
@@ -38,7 +39,15 @@ describe("file tools", () => {
     files.write("a.txt", "one two three")
     const edit = (old_text: unknown, new_text: unknown) =>
       editFile.run({ path: "/a.txt", old_text, new_text })
-    expect(edit("two", "$& 2")).toEqual({ path: "a.txt", chars: 14 }) // no replacement patterns
+    const output = edit("two", "$& 2") as ToolOutput // no replacement patterns
+    expect(output).toBeInstanceOf(ToolOutput)
+    expect(output.result).toEqual({ path: "a.txt", chars: 14 })
+    expect(output.diff).toEqual([
+      [
+        { type: "remove", number: 1, text: "one two three" },
+        { type: "add", number: 1, text: "one $& 2 three" },
+      ],
+    ])
     expect(files.read("a.txt")).toBe("one $& 2 three")
     edit(" $& 2", "")
     expect(files.read("a.txt")).toBe("one three")
@@ -50,6 +59,7 @@ describe("file tools", () => {
     expect(edit({ old_text: "c" })).toThrow("old_text not found")
     expect(edit({ old_text: "aa" })).toThrow("old_text occurs more than once") // overlapping
     expect(edit({ old_text: "" })).toThrow("old_text is empty")
+    expect(edit({ old_text: "b", new_text: "b" })).toThrow("old_text and new_text are the same")
     expect(edit({})).toThrow("old_text is missing")
     expect(edit({ old_text: "b", new_text: undefined })).toThrow("new_text is missing")
     expect(edit({ path: "b.txt", old_text: "b" })).toThrow("no such file: b.txt")

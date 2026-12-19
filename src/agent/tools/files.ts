@@ -1,4 +1,6 @@
+import { createDiff } from "../diff"
 import { files } from "../files"
+import { ToolOutput } from "../tool-output"
 import type { BuiltInTool } from "./types"
 
 const MAX_CHARS = 2000 // per read: the context of the model is small
@@ -83,6 +85,7 @@ export const editFile: BuiltInTool = {
     const oldText = getText(old_text, "old_text")
     const newText = getText(new_text, "new_text")
     if (!oldText) throw new Error("old_text is empty")
+    if (oldText === newText) throw new Error("old_text and new_text are the same")
     const content = files.read(filePath)
     const start = content.indexOf(oldText)
     if (start < 0) throw new Error("old_text not found, it has to match the file exactly")
@@ -90,7 +93,9 @@ export const editFile: BuiltInTool = {
       throw new Error("old_text occurs more than once, add more of the text around it")
     }
     const end = start + oldText.length
-    return files.write(filePath, content.slice(0, start) + newText + content.slice(end))
+    const newContent = content.slice(0, start) + newText + content.slice(end)
+    const info = files.write(filePath, newContent)
+    return new ToolOutput(info, createDiff(content, newContent))
   },
 }
 

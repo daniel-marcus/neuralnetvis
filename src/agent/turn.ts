@@ -1,3 +1,4 @@
+import type { DiffHunk } from "./diff"
 import type { AgentEvent, ChatResult, ToolCall } from "./types"
 
 // A request of the user with everything that happened to answer it, built from the events of runAgent
@@ -5,6 +6,7 @@ import type { AgentEvent, ChatResult, ToolCall } from "./types"
 export interface ToolRun {
   call: ToolCall
   result?: string // undefined: still running
+  diff?: DiffHunk[] // of a changed file
   isError?: boolean
   ms?: number
 }
@@ -51,8 +53,8 @@ function reduceStep(step: Step, event: Exclude<AgentEvent, { type: "error" }>): 
     return { ...step, text: content, thinking, result: event.result }
   }
   if (event.type === "toolCall") return { ...step, toolRuns: [...toolRuns, { call: event.call }] }
-  const { call, message, isError, ms } = event
-  const run: ToolRun = { call, result: message.content, isError, ms }
+  const { call, message, diff, isError, ms } = event
+  const run: ToolRun = { call, result: message.content, diff, isError, ms }
   return { ...step, toolRuns: toolRuns.map((r) => (r.call === call ? run : r)) }
 }
 

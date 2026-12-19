@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { runAgent } from "./loop"
+import { ToolOutput } from "./tool-output"
 import type { AgentEvent, ChatBackend, ChatRequest, ChatResult, Tool, ToolCall } from "./types"
 
 const tool: Tool = {
@@ -109,6 +110,18 @@ describe("runAgent", () => {
       { role: "tool", name: "get_weather", content: '{"temperature": 13}' },
       { role: "tool", name: "get_weather", content: '{"error": "unknown city"}' },
     ])
+  })
+
+  it("keeps the diff of a tool out of the messages", async () => {
+    const diff = [[{ type: "add", number: 1, text: "a" } as const]]
+    const diffTool: Tool = { ...tool, run: () => new ToolOutput({ chars: 1 }, diff) }
+    const { backend, requests } = createBackend([{ toolCalls: [call("Berlin")] }, {}])
+    const events: AgentEvent[] = []
+    const request = { messages: [...messages], tools: [diffTool] }
+    for await (const e of runAgent(backend, request)) events.push(e)
+    const message = { role: "tool", name: "get_weather", content: '{"chars": 1}' }
+    expect(events.find((e) => e.type === "toolResult")).toMatchObject({ message, diff })
+    expect(requests[1].messages.at(-1)).toEqual(message)
   })
 
   it.each<[string, Answer, string]>([

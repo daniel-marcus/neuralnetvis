@@ -1,5 +1,7 @@
 // Agent core: no imports from the store, scenes or React
 
+import type { DiffHunk } from "./diff"
+
 export interface ToolCall {
   name: string
   args: Record<string, unknown>
@@ -27,7 +29,8 @@ export interface ToolDef {
 }
 
 export interface Tool extends ToolDef {
-  // returns strings as they are, anything else as JSON. The signal is for tools that take longer
+  // returns strings as they are, anything else as JSON, or a ToolOutput to show more to the user.
+  // The signal is for tools that take longer
   run: (args: Record<string, unknown>, signal?: AbortSignal) => unknown
 }
 
@@ -81,5 +84,12 @@ export type AgentEvent =
   | { type: "toolCallStart" } // the model is writing a tool call
   | { type: "generation"; result: ChatResult }
   | { type: "toolCall"; call: ToolCall }
-  | { type: "toolResult"; call: ToolCall; message: ToolMessage; isError: boolean; ms: number }
+  | {
+      type: "toolResult"
+      call: ToolCall
+      message: ToolMessage
+      diff?: DiffHunk[] // not part of the message: only for the user
+      isError: boolean
+      ms: number
+    }
   | { type: "error"; message: string }

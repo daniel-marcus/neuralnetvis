@@ -1,4 +1,5 @@
 import { toPythonJson } from "./json"
+import { ToolOutput } from "./tool-output"
 import type {
   AgentEvent,
   ChatBackend,
@@ -50,10 +51,10 @@ export async function* runAgent(
     for (const call of toolCalls) {
       yield { type: "toolCall", call }
       const start = performance.now()
-      const { content, isError } = await runTool(call, tools, signal)
+      const { content, diff, isError } = await runTool(call, tools, signal)
       const message = { role: "tool", name: call.name, content } as const
       history.push(message)
-      yield { type: "toolResult", call, message, isError, ms: performance.now() - start }
+      yield { type: "toolResult", call, message, diff, isError, ms: performance.now() - start }
     }
     if (signal?.aborted) return
   }
@@ -72,8 +73,10 @@ async function runTool({ name, args }: ToolCall, tools: Tool[], signal?: AbortSi
     if (signal?.aborted) throw new Error("interrupted") // during a previous call of the same answer
     const tool = tools.find((t) => t.name === name)
     if (!tool) throw new Error(`unknown tool: ${name}`)
-    const result = await tool.run(args, signal)
-    return { content: typeof result === "string" ? result : toPythonJson(result), isError: false }
+    const output = await tool.run(args, signal)
+    const { result, diff } = output instanceof ToolOutput ? output : new ToolOutput(output)
+    const content = typeof result === "string" ? result : toPythonJson(result)
+    return { content, diff, isError: false }
   } catch (e) {
     return { content: toPythonJson({ error: getErrorMessage(e) }), isError: true }
   }
