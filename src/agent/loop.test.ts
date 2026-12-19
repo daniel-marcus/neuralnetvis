@@ -43,6 +43,28 @@ async function run(answers: Answer[], options: { maxSteps?: number } = {}) {
 }
 
 describe("runAgent", () => {
+  it("stops after a tool that was interrupted", async () => {
+    const controller = new AbortController()
+    const slowTool: Tool = {
+      ...tool,
+      run: (_args, signal) =>
+        new Promise((_, reject) => {
+          signal!.addEventListener("abort", () => reject(new Error("interrupted")))
+          controller.abort()
+        }),
+    }
+    const { backend, requests } = createBackend([{ toolCalls: [call("Berlin")] }])
+    const events: AgentEvent[] = []
+    const request = { messages: [...messages], tools: [slowTool], signal: controller.signal }
+    for await (const e of runAgent(backend, request)) events.push(e)
+    expect(events.at(-1)).toMatchObject({
+      type: "toolResult",
+      isError: true,
+      message: { content: '{"error": "interrupted"}' },
+    })
+    expect(requests).toHaveLength(1)
+  })
+
   it("runs the tools and answers with their results", async () => {
     const { events, requests } = await run([
       { toolCalls: [call("Berlin"), call("Atlantis")] },

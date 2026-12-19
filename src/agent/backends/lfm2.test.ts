@@ -173,6 +173,16 @@ describe("parseToolCalls", () => {
     })
   })
 
+  it("parses triple-quoted strings", () => {
+    const code = `s = "it's"\nprint(s, '', "")\n`
+    for (const quotes of ['"""', "'''"]) {
+      const { calls, error } = parse(`[f(code=${quotes}${code}${quotes}, x='', y="")]`)
+      expect(error).toBeUndefined()
+      expect(calls).toEqual([{ name: "f", args: { code, x: "", y: "" } }])
+    }
+    expect(parse(`[f(code="""x")]`).error).toMatch("unterminated string")
+  })
+
   it("parses the calls rendered by the chat template", () => {
     for (const { messages } of reference.templates) {
       for (const message of (messages as HFMessage[]).map(toMessage)) {

@@ -1,3 +1,21 @@
+import type { BuiltInTool } from "./types"
+
+export const calculate: BuiltInTool = {
+  name: "calculate",
+  description: "Evaluate an arithmetic expression",
+  parameters: {
+    type: "object",
+    properties: {
+      expression: {
+        type: "string",
+        description: "Expression with numbers, + - * / and parentheses, e.g. (2 + 3) * 4",
+      },
+    },
+    required: ["expression"],
+  },
+  run: ({ expression }) => ({ result: evaluateExpression(String(expression ?? "")) }),
+}
+
 // Arithmetic without eval: + - * / % ^ (or **) and parentheses
 export function evaluateExpression(expression: string): number {
   const tokens = expression.match(/\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+|\*\*|[-+*/%^()]|\S/g) ?? []

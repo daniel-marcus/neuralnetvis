@@ -72,13 +72,32 @@ const StepView = ({ step }: { step: Step }) => {
       {text && <div>{text}</div>}
       {step.toolRuns.map((run, i) => (
         <div key={i}>
-          <span className="text-marker">⚙</span> {formatCall(run.call)}
+          <span className="text-marker">⚙</span> <Call call={run.call} />
           <ToolResult run={run} />
         </div>
       ))}
     </>
   )
 }
+
+// arguments with several lines (code) as a block below
+const Call = ({ call: { name, args } }: { call: ToolCall }) => {
+  const entries = Object.entries(args)
+  const blocks = entries.filter(([, value]) => isMultiline(value))
+  const inline = entries.filter(([, value]) => !isMultiline(value))
+  return (
+    <>
+      {formatCall({ name, args: Object.fromEntries(inline) })}
+      {blocks.map(([key, value]) => (
+        <div key={key} className="pl-[2ch] text-white">
+          {String(value).replace(/^\n+|\s+$/g, "")}
+        </div>
+      ))}
+    </>
+  )
+}
+
+const isMultiline = (value: unknown) => typeof value === "string" && value.trim().includes("\n")
 
 const ToolResult = ({ run: { result, isError } }: { run: ToolRun }) => (
   <>

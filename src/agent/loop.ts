@@ -50,7 +50,7 @@ export async function* runAgent(
     for (const call of toolCalls) {
       yield { type: "toolCall", call }
       const start = performance.now()
-      const { content, isError } = await runTool(call, tools)
+      const { content, isError } = await runTool(call, tools, signal)
       const message = { role: "tool", name: call.name, content } as const
       history.push(message)
       yield { type: "toolResult", call, message, isError, ms: performance.now() - start }
@@ -67,11 +67,11 @@ function getResultError({ error, finishReason, stats }: ChatResult) {
 }
 
 // errors go back to the model as the result
-async function runTool({ name, args }: ToolCall, tools: Tool[]) {
+async function runTool({ name, args }: ToolCall, tools: Tool[], signal?: AbortSignal) {
   try {
     const tool = tools.find((t) => t.name === name)
     if (!tool) throw new Error(`unknown tool: ${name}`)
-    const result = await tool.run(args)
+    const result = await tool.run(args, signal)
     return { content: typeof result === "string" ? result : toPythonJson(result), isError: false }
   } catch (e) {
     return { content: toPythonJson({ error: getErrorMessage(e) }), isError: true }

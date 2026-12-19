@@ -77,11 +77,13 @@ class CallParser {
     this.skipSpaces()
     const quote = this.text[this.pos]
     if (quote !== "'" && quote !== '"') throw this.error()
+    const isTriple = this.text.startsWith(quote.repeat(3), this.pos)
+    const end = isTriple ? quote.repeat(3) : quote
     let value = ""
-    for (this.pos++; this.pos < this.text.length; this.pos++) {
+    for (this.pos += end.length; this.pos < this.text.length; this.pos++) {
       const char = this.text[this.pos]
-      if (char === quote) {
-        this.pos++
+      if (this.text.startsWith(end, this.pos)) {
+        this.pos += end.length
         return value
       }
       if (char === "\\") {

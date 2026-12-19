@@ -27,7 +27,8 @@ export interface ToolDef {
 }
 
 export interface Tool extends ToolDef {
-  run: (args: Record<string, unknown>) => unknown // strings as they are, anything else as JSON
+  // returns strings as they are, anything else as JSON. The signal is for tools that take longer
+  run: (args: Record<string, unknown>, signal?: AbortSignal) => unknown
 }
 
 export interface ChatOptions {
