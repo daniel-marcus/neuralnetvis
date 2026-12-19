@@ -4,7 +4,7 @@ pre-commit:
       glob: "*.{ts,tsx,js,jsx,json,css,scss}"
       run: pnpm fmt && git add {staged_files}
     typecheck:
-      run: pnpm typecheck
+      run: pnpm check
     lint:
       run: pnpm lint
     test:

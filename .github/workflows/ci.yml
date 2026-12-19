@@ -34,7 +34,7 @@ jobs:
         run: pnpm lint
 
       - name: Run typecheck
-        run: pnpm typecheck
+        run: pnpm check
 
       - name: Run Vitest tests
         run: pnpm test

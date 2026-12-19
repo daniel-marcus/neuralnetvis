@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   env: {
     APP_VERSION: version,
   },
-  // Type checking already runs separately via `pnpm typecheck` (pre-commit hook + CI)
+  // Type checking already runs separately via `pnpm check` (pre-commit hook + CI)
   typescript: { ignoreBuildErrors: true },
   // Don't let `next dev` write managed blocks into AGENTS.md
   agentRules: false,

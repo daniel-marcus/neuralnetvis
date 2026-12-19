@@ -242,12 +242,12 @@ class Lfm2ChatTokenizer extends HuggingFaceTokenizer {
   }
 
   public encode(rawText: string, length?: number): Int32Array {
-    const C = Lfm2ChatTokenizer
+    const { START, ANSWER, MESSAGE, ANSWER_MARK, MESSAGE_MARK } = Lfm2ChatTokenizer
     const chat = this.normalize(rawText)
-      .replaceAll(C.ANSWER_MARK, C.ANSWER)
-      .replaceAll(C.MESSAGE_MARK, C.MESSAGE)
+      .replaceAll(ANSWER_MARK, ANSWER)
+      .replaceAll(MESSAGE_MARK, MESSAGE)
     // special tokens in the text (e.g. <|im_end|>) are encoded as such
-    const ids = this.hfTokenizer?.encode(C.START + chat, { add_special_tokens: false }).ids ?? []
+    const ids = this.hfTokenizer?.encode(START + chat, { add_special_tokens: false }).ids ?? []
     const encoded = new Int32Array(length ?? ids.length).fill(this.padToken)
     encoded.set(ids.slice(0, encoded.length))
     return encoded
@@ -258,11 +258,11 @@ class Lfm2ChatTokenizer extends HuggingFaceTokenizer {
   }
 
   public decodeText(tokens: ArrayLike<number>): string {
-    const C = Lfm2ChatTokenizer
+    const { START, ANSWER, MESSAGE, ANSWER_MARK, MESSAGE_MARK } = Lfm2ChatTokenizer
     const chat = this.decodeIds(Array.from(tokens).filter((t) => t !== this.padToken))
-    return (chat.startsWith(C.START) ? chat.slice(C.START.length) : chat)
-      .replaceAll(C.ANSWER, C.ANSWER_MARK)
-      .replaceAll(C.MESSAGE, C.MESSAGE_MARK)
+    return (chat.startsWith(START) ? chat.slice(START.length) : chat)
+      .replaceAll(ANSWER, ANSWER_MARK)
+      .replaceAll(MESSAGE, MESSAGE_MARK)
   }
 
   public append(text: string, token: number): string {
