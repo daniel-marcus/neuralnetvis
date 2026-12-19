@@ -55,7 +55,7 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 - The model can call tools: a calculator, the current time, the weather, Wikipedia, Python and files (`/tools`)
 - The weather comes from [Open-Meteo](https://open-meteo.com) and facts from [Wikipedia](https://en.wikipedia.org): the city or the search query of a call is sent to them. `/tools <name>` switches a tool off
 - Python runs in a sandbox in your browser, without access to your files or the network: [Monty](https://github.com/pydantic/monty), an interpreter for a subset of Python (downloads 9 MB with the first call)
-- The files are a scratchpad for the model, shared with Python: it can write, read and list text files. `/files` lists them with download links, `/files <path>` shows one. Files that are mentioned in an answer are download links, too. They are only kept in memory and gone after a reload or `/clear`. The file tools are off by default for LFM2.5-350M because of its small context, `/tools <name>` switches them on
+- The files are a scratchpad for the model, shared with Python: it can write, read and list text files. `/files` lists them with download links (one by one or all as a zip), `/files <path>` shows one. Files that are mentioned in an answer are download links, too. They are only kept in memory and gone after a reload or `/clear`. The file tools are off by default for LFM2.5-350M because of its small context, `/tools <name>` switches them on
 - Change the system prompt (`/system`) and the sampling (`/set`)
 - Expand the trace below each answer to see the exact prompts with special tokens, the raw outputs, tool calls and timings
 

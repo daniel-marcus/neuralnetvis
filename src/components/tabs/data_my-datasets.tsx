@@ -6,6 +6,7 @@ import { useEffect, useState } from "react"
 import { CollapsibleWithTitle } from "../ui-elements"
 import { datasets } from "@/data/datasets"
 import { getDsPath, resetData, getDsMetaFromDb } from "@/data/dataset"
+import { downloadBlob } from "@/utils/download"
 import { useRouter } from "next/navigation"
 import type { DatasetMeta, DbBatch } from "@/data"
 
@@ -105,12 +106,7 @@ async function getDsMetasFromDb(): Promise<DatasetMeta[]> {
 
 function saveArrayAsJson(array: unknown[], filename: string) {
   const blob = new Blob([JSON.stringify(array)], { type: "application/json" })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement("a")
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
+  downloadBlob(blob, filename)
 }
 
 async function exportDs(ds: DatasetMeta) {

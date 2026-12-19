@@ -2,9 +2,10 @@ import { listOllamaModels } from "@/agent/backends/ollama"
 import { files } from "@/agent/files"
 import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
+import { formatBytes } from "@/utils/helpers"
 import { BROWSER_MODEL } from "@/store/chat"
 import { isToolActive } from "./active-tools"
-import { DownloadLink } from "./download-link"
+import { DownloadAllLink, DownloadLink } from "./download-link"
 import { selectModel } from "./session"
 import type { ReactNode } from "react"
 import type { Completion } from "../tui"
@@ -157,23 +158,32 @@ const commands: Record<string, Command> = {
   },
 }
 
+// as `ls -lh`: the sizes first
 function printFiles() {
   const { print } = getChat()
-  const infos = files.list()
+  const infos = files.list().map(({ path }) => ({ path, bytes: getBytes(files.read(path)) }))
   if (!infos.length) return print(<Hint>no files yet, the model can write some</Hint>)
-  const width = Math.max(...infos.map((f) => f.path.length)) + 2
+  const total = formatBytes(infos.reduce((sum, f) => sum + f.bytes, 0))
+  const width = Math.max(total.length, ...infos.map((f) => formatBytes(f.bytes).length))
+  const Size = ({ children }: { children: string }) => <Hint>{children.padStart(width)} </Hint>
   print(
-    ...infos.map(({ path, chars }) => (
+    ...infos.map(({ path, bytes }) => (
       <>
-        <DownloadLink path={path}>{path}</DownloadLink>
-        {" ".repeat(width - path.length)}
-        <Hint>
-          {chars} {chars === 1 ? "character" : "characters"}
-        </Hint>
+        <Size>{formatBytes(bytes)}</Size> <DownloadLink path={path}>{path}</DownloadLink>
       </>
     )),
   )
+  if (infos.length < 2) return
+  print(
+    "", // empty line
+    <>
+      <Size>{total}</Size> <Hint>{infos.length} files · </Hint>
+      <DownloadAllLink>download all</DownloadAllLink>
+    </>,
+  )
 }
+
+const getBytes = (text: string) => new TextEncoder().encode(text).length
 
 function printFile(path: string) {
   const { print } = getChat()

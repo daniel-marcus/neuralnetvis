@@ -3,6 +3,7 @@ import { CollapsibleWithTitle, Button, InputRowsWrapper } from "@/components/ui-
 import { getScene, setStatus, useCurrScene } from "@/store"
 import { exportLora, importLora } from "@/model/lora/training"
 import { PEFT_CONFIG_FILE, PEFT_WEIGHTS_FILE } from "@/model/lora/peft"
+import { downloadBlob } from "@/utils/download"
 import type { ChangeEvent } from "react"
 
 const STATUS_ID = "lora_adapter"
@@ -50,7 +51,7 @@ async function onExport() {
   if (!lora) return
   try {
     const files = await exportLora(lora.adapter, ds)
-    files.forEach(download)
+    files.forEach((file) => downloadBlob(file, file.name))
   } catch (err) {
     setStatus(`Export failed: ${(err as Error).message}`, null, { id: STATUS_ID })
   }
@@ -67,13 +68,4 @@ async function onImport(e: ChangeEvent<HTMLInputElement>) {
   } catch (err) {
     setStatus(`Import failed: ${(err as Error).message}`, null, { id: STATUS_ID })
   }
-}
-
-function download(file: File) {
-  const url = URL.createObjectURL(file)
-  const a = document.createElement("a")
-  a.href = url
-  a.download = file.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000) // two downloads in a row
 }

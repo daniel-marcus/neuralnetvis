@@ -43,3 +43,9 @@ export function useIsIntro(trigger?: unknown) {
 }
 
 export const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(val, max))
+
+export function formatBytes(bytes: number) {
+  if (bytes < 1000) return `${bytes} B`
+  // from here on it would be rounded to 1000.0 KB
+  return bytes < 999_950 ? `${(bytes / 1e3).toFixed(1)} KB` : `${(bytes / 1e6).toFixed(1)} MB`
+}
