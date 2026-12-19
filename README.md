@@ -52,7 +52,8 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 
 - Chat with LFM2.5-350M, which runs locally in your browser (requires WebGPU and about 2 GB of GPU memory, downloads 709 MB once)
 - Or with any model of a local [Ollama](https://ollama.com) server: `/model` lists them, `/model <name>` switches
-- The model can call tools: a calculator, the current time, a fake weather service and Python (`/tools`)
+- The model can call tools: a calculator, the current time, the weather, Wikipedia and Python (`/tools`)
+- The weather comes from [Open-Meteo](https://open-meteo.com) and facts from [Wikipedia](https://en.wikipedia.org): the city or the search query of a call is sent to them. `/tools <name>` switches a tool off
 - Python runs in a sandbox in your browser, without access to files or the network: [Monty](https://github.com/pydantic/monty), an interpreter for a subset of Python (downloads 9 MB with the first call)
 - Change the system prompt (`/system`) and the sampling (`/set`)
 - Expand the trace below each answer to see the exact prompts with special tokens, the raw outputs, tool calls and timings
