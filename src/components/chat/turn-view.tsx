@@ -2,6 +2,7 @@ import { memo, useState, type ReactNode } from "react"
 import { getTurnStats, splitPrompt, type Step, type ToolRun, type Turn } from "@/agent/turn"
 import { Spinner, useFrame } from "../tui"
 import { Hint } from "./commands"
+import { Markdown } from "./markdown"
 import type { ChatResult, ToolCall } from "@/agent/types"
 
 interface TurnViewProps {
@@ -69,7 +70,7 @@ const StepView = ({ step }: { step: Step }) => {
           <Hint>{thinking}</Hint>
         </div>
       )}
-      {text && <div>{text}</div>}
+      {text && <Markdown text={text} />}
       {step.toolRuns.map((run, i) => (
         <div key={i}>
           <span className="text-marker">⚙</span> <Call call={run.call} />
