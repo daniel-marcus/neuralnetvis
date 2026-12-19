@@ -1,5 +1,5 @@
 import { calculate } from "./calculate"
-import { listFiles, readFile, writeFile } from "./files"
+import { editFile, listFiles, readFile, writeFile } from "./files"
 import { getCurrentTime } from "./get-current-time"
 import { getWeather } from "./get-weather"
 import { runPythonTool } from "./run-python"
@@ -15,4 +15,5 @@ export const builtInTools: BuiltInTool[] = [
   listFiles,
   readFile,
   writeFile,
+  editFile,
 ]

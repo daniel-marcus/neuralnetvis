@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { BROWSER_MODEL } from "@/store/chat"
 import { getActiveTools } from "./active-tools"
 
-const FILE_TOOLS = ["list_files", "read_file", "write_file"]
+const FILE_TOOLS = ["list_files", "read_file", "write_file", "edit_file"]
 const getNames = (modelName: string, switches = {}) =>
   getActiveTools(modelName, switches).map((t) => t.name)
 
