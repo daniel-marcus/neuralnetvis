@@ -40,3 +40,9 @@ export const terminalMetadata: Metadata = {
   title: `Terminal | ${metadata.title}`,
   description: "Explore and run neural networks from a minimal terminal shell",
 }
+
+export const chatMetadata: Metadata = {
+  title: `Chat | ${metadata.title}`,
+  description:
+    "Chat with a small language model in your browser, let it use tools and inspect each step",
+}

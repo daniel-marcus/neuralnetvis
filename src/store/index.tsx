@@ -11,6 +11,7 @@ import { createNeuronsSlice, type NeuronsSlice } from "./neurons"
 import { createVisSlice, type VisSlice } from "./vis"
 import { createVideoSlice, type VideoSlice } from "./video"
 import { createTerminalSlice, type TerminalSlice } from "./terminal"
+import { createChatSlice, type ChatSlice } from "./chat"
 import type { HandLandmarker } from "@mediapipe/tasks-vision"
 import type { WebGPURenderer } from "three/webgpu"
 
@@ -71,7 +72,8 @@ type WindowSize = { width: number; height: number }
 
 type GlobalStoreType = TabsSlice &
   StatusSlice &
-  TerminalSlice & {
+  TerminalSlice &
+  ChatSlice & {
     backendReady: boolean
     introDone: boolean // cover on "/" has been dismissed (or was skipped)
     isDebug: boolean
@@ -90,6 +92,7 @@ export const useGlobalStore = create<GlobalStoreType>()((...apiProps) => ({
   ...createTabsSlice(...apiProps),
   ...createStatusSlice(...apiProps),
   ...createTerminalSlice(...apiProps),
+  ...createChatSlice(...apiProps),
   backendReady: false,
   introDone: false,
   isDebug: false,

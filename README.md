@@ -46,6 +46,17 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 - To add a `.keras` model to the app (`public/models`), convert it to tfjs format with `pnpm convert-keras <model.keras> <outDir>`
 - For Keras 2.x, use [tfjs-converter](https://github.com/tensorflow/tfjs/tree/master/tfjs-converter): `tfjs.converters.save_keras_model(model, './export/')`
 
+## Terminal and Chat
+
+[/terminal](https://neuralnetvis.app/terminal) is a minimal shell to explore the projects (`help` lists the commands). From there, `chat` opens [/chat](https://neuralnetvis.app/chat), a playground for a small LLM agent:
+
+- Chat with LFM2.5-350M, which runs locally in your browser (requires WebGPU and about 2 GB of GPU memory, downloads 709 MB once)
+- The model can call tools: a calculator, the current time and a fake weather service (`/tools`)
+- Change the system prompt (`/system`) and the sampling (`/set`)
+- Expand the trace below each answer to see the exact prompts with special tokens, the raw outputs, tool calls and timings
+
+It is a very small model: expect wrong answers, and tools that are skipped or called with wrong arguments. The chat context is limited to 2,048 tokens.
+
 ## Development
 
 ```
@@ -59,6 +70,7 @@ pnpm test
 ```
 ├── public              # assets: datasets, fonts, images and TensorFlow's WebAssembly backend
 ├── src
+│   └── agent/          # LLM agent of the chat: loop, tools and model backends (independent of the UI)
 │   └── app/            # layout and pages for the Next.js App Router
 │   └── components/     # main UI components: header, menu, tile grid, status bar, etc.
 │   └── contents/       # lessons and specific UI elements for lessons

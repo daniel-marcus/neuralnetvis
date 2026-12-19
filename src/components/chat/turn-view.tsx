@@ -1,0 +1,215 @@
+import { memo, useState, type ReactNode } from "react"
+import { getTurnStats, splitPrompt, type Step, type ToolRun, type Turn } from "@/agent/turn"
+import { Spinner, useFrame } from "../tui"
+import { Hint } from "./commands"
+import type { ChatResult, ToolCall } from "@/agent/types"
+
+interface TurnViewProps {
+  turn: Turn
+  previous?: ChatResult // the last one before this turn
+  showTrace: boolean // default for all turns
+}
+
+// a message of the user and the answer with its tool calls, expandable to all details
+export const TurnView = memo(function TurnView({ turn, previous, showTrace }: TurnViewProps) {
+  // own state until the default changes. Not in the store: expanding shouldn't scroll to the end
+  const [toggled, setToggled] = useState({ showTrace, isOpen: showTrace })
+  const isOpen = toggled.showTrace === showTrace ? toggled.isOpen : showTrace
+  const { steps, error, isRunning } = turn
+  const isAborted = steps.at(-1)?.result?.finishReason === "aborted"
+  const isWaiting = isRunning && (!steps.length || !!steps.at(-1)?.result)
+  return (
+    <div className="mt-[1lh]">
+      <div>
+        <span className="text-marker font-bold">{"> "}</span>
+        <span className="text-white">{turn.prompt}</span>
+      </div>
+      {steps.map((step, i) => (
+        <StepView key={i} step={step} />
+      ))}
+      {isWaiting && <Waiting />}
+      {isAborted && <Hint>interrupted</Hint>}
+      {error && (
+        <div>
+          <span className="text-accent">✗</span> {error}
+          {error.includes("context is full") && <Hint> /clear starts a new conversation</Hint>}
+        </div>
+      )}
+      {steps.some((s) => s.result) && (
+        <div>
+          <button
+            className="text-muted hover:text-foreground text-left cursor-pointer"
+            aria-expanded={isOpen}
+            onClick={() => setToggled({ showTrace, isOpen: !isOpen })}
+          >
+            {isOpen ? "▾" : "▸"} {formatStats(turn)}
+          </button>
+        </div>
+      )}
+      {isOpen &&
+        steps.map((step, i) => (
+          <StepTrace
+            key={i}
+            step={step}
+            number={i + 1}
+            previous={i > 0 ? steps[i - 1].result : previous}
+          />
+        ))}
+    </div>
+  )
+})
+
+const StepView = ({ step }: { step: Step }) => {
+  const text = step.text.trim()
+  return (
+    <>
+      {text && <div>{text}</div>}
+      {step.toolRuns.map((run, i) => (
+        <div key={i}>
+          <span className="text-marker">⚙</span> {formatCall(run.call)}
+          <ToolResult run={run} />
+        </div>
+      ))}
+    </>
+  )
+}
+
+const ToolResult = ({ run: { result, isError } }: { run: ToolRun }) => (
+  <>
+    {" "}
+    <Hint>→</Hint>{" "}
+    {result === undefined ? (
+      <Hint>...</Hint>
+    ) : (
+      <span className={isError ? "text-accent" : ""}>{result}</span>
+    )}
+  </>
+)
+
+function Waiting() {
+  const frame = useFrame(true)
+  return (
+    <div>
+      <Spinner frame={frame} />
+    </div>
+  )
+}
+
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
+
+function formatStats(turn: Turn) {
+  const { numSteps, numToolCalls, outputTokens, tokensPerSec } = getTurnStats(turn)
+  return [
+    plural(numSteps, "step"),
+    numToolCalls && plural(numToolCalls, "tool call"),
+    plural(outputTokens, "token"),
+    tokensPerSec && `${tokensPerSec.toFixed(0)} tokens/s`,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+const formatCall = ({ name, args }: ToolCall) =>
+  `${name}(${Object.entries(args)
+    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+    .join(", ")})`
+
+// Trace: what the model has really seen and written
+
+interface StepTraceProps {
+  step: Step
+  number: number
+  previous?: ChatResult
+}
+
+function StepTrace({ step: { result, toolRuns }, number, previous }: StepTraceProps) {
+  if (!result) return null
+  const { stats, raw, finishReason, error } = result
+  const { promptTokens, cachedTokens, outputTokens, firstTokenMs, tokensPerSec } = stats
+  return (
+    <div className="my-[0.5lh] pl-[1ch] border-l border-menu-border">
+      <div className="text-white">step {number}</div>
+      <TraceSection
+        title="prompt"
+        info={[`${promptTokens} tokens`, !!cachedTokens && `${cachedTokens} cached`]}
+      >
+        {raw && <RawPrompt prompt={raw.prompt} previous={previous} />}
+      </TraceSection>
+      <TraceSection
+        title="output"
+        info={[
+          plural(outputTokens, "token"),
+          firstTokenMs !== undefined && `first after ${firstTokenMs.toFixed(0)} ms`,
+          !!tokensPerSec && `${tokensPerSec.toFixed(1)} tokens/s`,
+          finishReason !== "stop" && finishReason,
+        ]}
+      >
+        {raw && <RawText text={raw.output} />}
+      </TraceSection>
+      {error && <TraceSection title="error">{error}</TraceSection>}
+      {toolRuns.map((run, i) => (
+        <TraceSection
+          key={i}
+          title="tool"
+          info={[run.call.name, run.ms !== undefined && `${run.ms.toFixed(0)} ms`]}
+        >
+          {JSON.stringify(run.call.args)}
+          <ToolResult run={run} />
+        </TraceSection>
+      ))}
+    </div>
+  )
+}
+
+interface TraceSectionProps {
+  title: string
+  info?: (string | false)[]
+  children?: ReactNode
+}
+
+const TraceSection = ({ title, info = [], children }: TraceSectionProps) => (
+  <div>
+    <span className="text-white">{title}</span> <Hint>{info.filter(Boolean).join(" · ")}</Hint>
+    <div className="pl-[2ch]">{children}</div>
+  </div>
+)
+
+// only what is new since the previous step, the rest on demand
+function RawPrompt({ prompt, previous }: { prompt: string; previous?: ChatResult }) {
+  const [showAll, setShowAll] = useState(false)
+  const { known, added } = splitPrompt(prompt, previous)
+  return (
+    <>
+      {known && (
+        <button
+          className="text-muted hover:text-foreground cursor-pointer"
+          aria-expanded={showAll}
+          onClick={() => setShowAll(!showAll)}
+        >
+          {showAll ? "▾ hide" : "▸ show"} the context before
+        </button>
+      )}
+      {known && showAll && (
+        <div>
+          <RawText text={known} />
+        </div>
+      )}
+      <div>
+        <RawText text={added.replace(/^\n|\n$/g, "")} />
+      </div>
+    </>
+  )
+}
+
+const SPECIAL_TOKEN = /(<\|[a-z_]+\|>)/
+
+const RawText = ({ text }: { text: string }) =>
+  text.split(SPECIAL_TOKEN).map((part, i) =>
+    SPECIAL_TOKEN.test(part) ? (
+      <span key={i} className="text-marker opacity-60">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  )

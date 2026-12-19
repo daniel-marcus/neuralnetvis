@@ -11,6 +11,7 @@ import { MainCanvas } from "./main-canvas"
 import { TileGrid } from "./tile-grid"
 import { StatusBar } from "./status-bar"
 import { Terminal } from "./terminal"
+import { Chat } from "./chat"
 import { useSkipCover } from "./cover/cover"
 
 export const App = () => {
@@ -28,6 +29,7 @@ export const App = () => {
       <TileGrid />
       <StatusBar />
       <Terminal />
+      <Chat />
     </div>
   )
 }

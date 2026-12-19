@@ -12,6 +12,7 @@ import type { ReactNode, RefObject } from "react"
 import type { DatasetDef } from "@/data"
 
 export const TERMINAL_PATH = "/terminal"
+export const CHAT_PATH = "/chat"
 
 const READY_DELAY = 400 // ms to show the finished progress line before fading out
 const FADE_DURATION = 500 // ms
@@ -53,7 +54,7 @@ function useRouteSync(pathname: string) {
 function useCtrlC(pathname: string) {
   const router = useRouter()
   useEffect(() => {
-    if (pathname === TERMINAL_PATH) return // the prompt handles ^C itself
+    if (pathname === TERMINAL_PATH || pathname === CHAT_PATH) return // handle ^C themselves
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (!e.ctrlKey || e.metaKey || e.altKey || e.key !== "c" || e.repeat) return
       // Ctrl+C is copy on Windows/Linux
@@ -213,6 +214,11 @@ const commands: Record<string, Command> = {
       if (!dsDef) return print(`info: no such project: ${slug}`, LS_HINT)
       print(...getProjectInfo(dsDef))
     },
+  },
+  chat: {
+    usage: "chat",
+    description: "chat with a small language model that can use tools",
+    run: (_args, router) => router.push(CHAT_PATH),
   },
   ui: {
     usage: "ui",
