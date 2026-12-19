@@ -31,7 +31,9 @@ export const readFile: BuiltInTool = {
 
 export const writeFile: BuiltInTool = {
   name: "write_file",
-  description: "Write a text file, replaces an existing one",
+  // the chat shows links to files as downloads. Works better here than in the system prompt or the result
+  description:
+    "Write a text file, replaces an existing one. Link to it in your answer, e.g. [notes.txt](notes.txt)",
   needsLargeContext: true,
   parameters: {
     type: "object",

@@ -4,6 +4,7 @@ import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { BROWSER_MODEL } from "@/store/chat"
 import { isToolActive } from "./active-tools"
+import { DownloadLink } from "./download-link"
 import { selectModel } from "./session"
 import type { ReactNode } from "react"
 import type { Completion } from "../tui"
@@ -82,7 +83,7 @@ const commands: Record<string, Command> = {
   },
   "/files": {
     usage: "/files [path]",
-    description: "list the files of the model, or show one",
+    description: "list the files of the model to download them, or show one",
     getArgs: () => files.list().map((f) => f.path),
     run: (arg) => (arg ? printFile(arg) : printFiles()),
   },
@@ -164,7 +165,8 @@ function printFiles() {
   print(
     ...infos.map(({ path, chars }) => (
       <>
-        <span className="text-white">{path.padEnd(width)}</span>
+        <DownloadLink path={path}>{path}</DownloadLink>
+        {" ".repeat(width - path.length)}
         <Hint>
           {chars} {chars === 1 ? "character" : "characters"}
         </Hint>
@@ -176,7 +178,10 @@ function printFiles() {
 function printFile(path: string) {
   const { print } = getChat()
   try {
-    print(files.read(path) || <Hint>the file is empty</Hint>)
+    print(
+      files.read(path) || <Hint>the file is empty</Hint>,
+      <DownloadLink path={path}>download</DownloadLink>,
+    )
   } catch (e) {
     print(getErrorMessage(e))
   }

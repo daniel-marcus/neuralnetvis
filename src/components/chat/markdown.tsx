@@ -1,7 +1,8 @@
-import { Fragment, memo, type ReactNode } from "react"
+import { createContext, Fragment, memo, useContext, type ReactNode } from "react"
 import { Marked, type MarkedToken, type Token, type Tokens } from "marked"
 import { CodeBlock } from "./code-block"
 import { Hint } from "./commands"
+import { DownloadLink, isFile } from "./download-link"
 
 // Markdown in the look of a terminal: one font size, gaps of whole lines. Rendered from the tokens of the
 // parser, never as HTML: the text comes from a model
@@ -147,7 +148,7 @@ function renderInline(token: MarkedToken): ReactNode {
         </del>
       )
     case "codespan":
-      return <code className="text-marker/80">{token.text}</code>
+      return <InlineCode text={token.text} />
     case "br":
       return <br />
     case "link":
@@ -169,17 +170,42 @@ function renderInline(token: MarkedToken): ReactNode {
   }
 }
 
-// other links are shown, but can't be clicked
-const Link = ({ href, children }: { href: string; children: ReactNode }) =>
-  /^https?:\/\//i.test(href) ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-      {children}
-    </a>
-  ) : (
+const IsInLink = createContext(false)
+
+// models often mention their files as code instead of a link
+function InlineCode({ text }: { text: string }) {
+  const isInLink = useContext(IsInLink)
+  const code = <code className="text-marker/80">{text}</code>
+  return !isInLink && isFile(text) ? <DownloadLink path={text}>{code}</DownloadLink> : code
+}
+
+// to web pages and files of the model. Other links are shown, but can't be clicked
+function Link({ href, children }: { href: string; children: ReactNode }) {
+  const content = <IsInLink value={true}>{children}</IsInLink>
+  if (/^https?:\/\//i.test(href)) {
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+        {content}
+      </a>
+    )
+  }
+  const path = decodePath(href)
+  if (isFile(path)) return <DownloadLink path={path}>{content}</DownloadLink>
+  return (
     <>
       {children} <Hint>({href})</Hint>
     </>
   )
+}
+
+// the parser encodes the targets of links, e.g. spaces
+function decodePath(href: string) {
+  try {
+    return decodeURIComponent(href)
+  } catch {
+    return href // "%" in the name
+  }
+}
 
 const ENTITIES: Record<string, string> = {
   "&amp;": "&",

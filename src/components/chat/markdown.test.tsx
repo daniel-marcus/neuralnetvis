@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, test } from "vitest"
+import { beforeEach, describe, expect, test } from "vitest"
+import { files } from "@/agent/files"
 import { highlight } from "./code-block"
 import { Markdown } from "./markdown"
 
@@ -40,6 +41,38 @@ describe("Markdown", () => {
     expect(render("```python\nx = 1")).toMatch(/<pre.*<code>/)
     expect(getText("```python\nx = 1")).toBe("x = 1")
     expect(render("items:\n-")).not.toContain("heading")
+  })
+})
+
+describe("Markdown with files of the model", () => {
+  beforeEach(() => {
+    files.clear() // shared by all test files
+    for (const path of ["a.html", "data/b c.csv", "100%.txt"]) files.write(path, "x")
+  })
+
+  test.each([
+    ["[page](a.html)", "a.html", "page"],
+    ["[page](./a.html)", "a.html", "page"],
+    ["[data](<data/b c.csv>)", "b c.csv", "data"],
+    ["[data](data/b%20c.csv)", "b c.csv", "data"],
+    ["[all](100%.txt)", "100%.txt", "all"],
+    ["**`a.html`**", "a.html", "a.html"],
+    ["[`a.html`](a.html)", "a.html", "a.html"], // only one link
+  ])("has a download link for %s", (text, name, label) => {
+    const html = render(text)
+    expect(html.match(/<a /g)).toHaveLength(1)
+    expect(html).toContain(`download="${name}"`)
+    expect(getText(text)).toBe(label)
+  })
+
+  test("has none for anything else", () => {
+    for (const text of ["[a](b.html)", "[a](/)", "[a]()", "`b.html`", "`open a.html`", "a.html"]) {
+      expect(render(text)).not.toContain("<a ")
+    }
+    expect(render("```\na.html\n```")).not.toContain("<a ")
+    const webLink = render("[`a.html`](https://a.de/a.html)")
+    expect(webLink).not.toContain("download")
+    expect(webLink.match(/<a /g)).toHaveLength(1)
   })
 })
 
