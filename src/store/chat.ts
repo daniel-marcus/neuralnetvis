@@ -25,7 +25,7 @@ interface ChatState {
   contextTokens: number // of the last answer
   systemPrompt: string
   options: ChatOptions
-  disabledTools: string[]
+  toolSwitches: Record<string, boolean> // only what the user has changed, see isToolActive
   showTraces: boolean
   history: string[] // previous inputs, oldest first
   modelName: string
@@ -59,7 +59,7 @@ export const createChatSlice: StateCreator<ChatSlice> = (set) => {
       contextTokens: 0,
       systemPrompt: "",
       options: { temperature: 0, topP: 0.9 },
-      disabledTools: [],
+      toolSwitches: {},
       showTraces: false,
       history: [],
       modelName: BROWSER_MODEL.name,

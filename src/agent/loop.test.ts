@@ -65,6 +65,25 @@ describe("runAgent", () => {
     expect(requests).toHaveLength(1)
   })
 
+  it("doesn't run the other calls of an answer after an abort", async () => {
+    const controller = new AbortController()
+    let numRuns = 0
+    const abortingTool: Tool = {
+      ...tool,
+      run: () => {
+        numRuns++
+        controller.abort()
+      },
+    }
+    const { backend } = createBackend([{ toolCalls: [call("Berlin"), call("Paris")] }])
+    const events: AgentEvent[] = []
+    const request = { messages: [...messages], tools: [abortingTool], signal: controller.signal }
+    for await (const e of runAgent(backend, request)) events.push(e)
+    expect(numRuns).toBe(1)
+    const results = events.filter((e) => e.type === "toolResult") // every call still gets one
+    expect(results.map((r) => r.message.content)).toEqual(["null", '{"error": "interrupted"}'])
+  })
+
   it("runs the tools and answers with their results", async () => {
     const { events, requests } = await run([
       { toolCalls: [call("Berlin"), call("Atlantis")] },

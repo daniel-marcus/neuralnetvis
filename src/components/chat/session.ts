@@ -4,13 +4,13 @@ import { loadLfm2Codec } from "@/agent/backends/lfm2-codec"
 import { loadOllamaBackend } from "@/agent/backends/ollama"
 import { TfjsTokenModel } from "@/agent/backends/tfjs"
 import { runAgent } from "@/agent/loop"
-import { builtInTools } from "@/agent/tools"
 import { createTurn, reduceTurn } from "@/agent/turn"
 import { loadPretrained } from "@/model/load-pretrained"
 import { isModelCached } from "@/model/model-cache"
 import { getModelDef } from "@/model/models"
 import { useGlobalStore } from "@/store"
 import { BROWSER_MODEL } from "@/store/chat"
+import { getActiveTools } from "./active-tools"
 import type { ChatBackend, Message } from "@/agent/types"
 
 // The model of the chat, loaded while /chat is open, and its generations. The conversation is in the store
@@ -131,9 +131,6 @@ export function stop() {
   return true
 }
 
-export const getActiveTools = (disabledTools: string[]) =>
-  builtInTools.filter((t) => !disabledTools.includes(t.name))
-
 export async function sendMessage(text: string) {
   const { backend, running } = session ?? {}
   if (!session || !backend || running) return
@@ -145,11 +142,11 @@ export async function sendMessage(text: string) {
   addMessage({ role: "user", content: text })
   const id = addTurn(createTurn(text))
   try {
-    const { messages, systemPrompt, disabledTools, options } = getChat()
+    const { messages, systemPrompt, modelName, toolSwitches, options } = getChat()
     const system: Message[] = systemPrompt ? [{ role: "system", content: systemPrompt }] : []
     const events = runAgent(backend, {
       messages: [...system, ...messages],
-      tools: getActiveTools(disabledTools),
+      tools: getActiveTools(modelName, toolSwitches),
       options,
       signal: controller.signal,
     })

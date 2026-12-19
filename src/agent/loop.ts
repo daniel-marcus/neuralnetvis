@@ -21,7 +21,7 @@ interface AgentRequest extends Omit<ChatRequest, "tools"> {
  */
 export async function* runAgent(
   backend: ChatBackend,
-  { messages, tools = [], options, signal, maxSteps = 5 }: AgentRequest,
+  { messages, tools = [], options, signal, maxSteps = 10 }: AgentRequest,
 ): AsyncGenerator<AgentEvent, void> {
   const history: Message[] = [...messages]
   for (let step = 0; step < maxSteps; step++) {
@@ -69,6 +69,7 @@ function getResultError({ error, finishReason, stats }: ChatResult) {
 // errors go back to the model as the result
 async function runTool({ name, args }: ToolCall, tools: Tool[], signal?: AbortSignal) {
   try {
+    if (signal?.aborted) throw new Error("interrupted") // during a previous call of the same answer
     const tool = tools.find((t) => t.name === name)
     if (!tool) throw new Error(`unknown tool: ${name}`)
     const result = await tool.run(args, signal)

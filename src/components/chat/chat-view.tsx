@@ -4,8 +4,9 @@ import { useGlobalStore } from "@/store"
 import { isEditable } from "@/utils/key-command"
 import { TERMINAL_PATH } from "../terminal"
 import { PromptInput, Screen, Spinner, useAutoScroll, useFrame } from "../tui"
+import { getActiveTools } from "./active-tools"
 import { completeCommand, Hint, runCommand } from "./commands"
-import { closeSession, getActiveTools, loadModel, openSession, sendMessage, stop } from "./session"
+import { closeSession, loadModel, openSession, sendMessage, stop } from "./session"
 import { TurnView } from "./turn-view"
 import { BROWSER_MODEL, type ChatItem } from "@/store/chat"
 import type { ChatResult } from "@/agent/types"
@@ -185,10 +186,10 @@ function StatusLine() {
   const modelName = useGlobalStore((s) => s.chat.modelName)
   const contextLength = useGlobalStore((s) => s.chat.contextLength)
   const contextTokens = useGlobalStore((s) => s.chat.contextTokens)
-  const disabledTools = useGlobalStore((s) => s.chat.disabledTools)
+  const toolSwitches = useGlobalStore((s) => s.chat.toolSwitches)
   const systemPrompt = useGlobalStore((s) => s.chat.systemPrompt)
   const temperature = useGlobalStore((s) => s.chat.options.temperature)
-  const numTools = getActiveTools(disabledTools).length
+  const numTools = getActiveTools(modelName, toolSwitches).length
   const parts = [
     modelName,
     `${contextTokens}${contextLength ? `/${contextLength}` : ""} tokens`,

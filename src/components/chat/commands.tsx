@@ -1,7 +1,9 @@
 import { listOllamaModels } from "@/agent/backends/ollama"
+import { files } from "@/agent/files"
 import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { BROWSER_MODEL } from "@/store/chat"
+import { isToolActive } from "./active-tools"
 import { selectModel } from "./session"
 import type { ReactNode } from "react"
 import type { Completion } from "../tui"
@@ -53,19 +55,19 @@ const commands: Record<string, Command> = {
     description: "list the tools, or switch one on or off",
     getArgs: () => builtInTools.map((t) => t.name),
     run: (arg) => {
-      const { disabledTools, update, print } = getChat()
+      const { modelName, toolSwitches, update, print } = getChat()
       if (arg) {
-        if (!builtInTools.some((t) => t.name === arg)) return print(`no such tool: ${arg}`)
-        const isOn = !disabledTools.includes(arg)
-        update({
-          disabledTools: isOn ? [...disabledTools, arg] : disabledTools.filter((n) => n !== arg),
-        })
-        return print(`${arg} is now ${isOn ? "off" : "on"}`)
+        const tool = builtInTools.find((t) => t.name === arg)
+        if (!tool) return print(`no such tool: ${arg}`)
+        const isOn = !isToolActive(tool, modelName, toolSwitches)
+        update({ toolSwitches: { ...toolSwitches, [arg]: isOn } })
+        return print(`${arg} is now ${isOn ? "on" : "off"}`)
       }
       const width = Math.max(...builtInTools.map((t) => t.name.length)) + 2
       print(
-        ...builtInTools.map(({ name, description, note }) => {
-          const isOn = !disabledTools.includes(name)
+        ...builtInTools.map((tool) => {
+          const { name, description, note } = tool
+          const isOn = isToolActive(tool, modelName, toolSwitches)
           return (
             <>
               <span className={isOn ? "text-marker" : "text-muted"}>{isOn ? "on " : "off"}</span>{" "}
@@ -77,6 +79,12 @@ const commands: Record<string, Command> = {
         }),
       )
     },
+  },
+  "/files": {
+    usage: "/files [path]",
+    description: "list the files of the model, or show one",
+    getArgs: () => files.list().map((f) => f.path),
+    run: (arg) => (arg ? printFile(arg) : printFiles()),
   },
   "/set": {
     usage: "/set [name value]",
@@ -119,8 +127,11 @@ const commands: Record<string, Command> = {
   },
   "/clear": {
     usage: "/clear",
-    description: "start a new conversation",
-    run: () => getChat().clear(),
+    description: "start a new conversation, without the files",
+    run: () => {
+      getChat().clear()
+      files.clear() // the model doesn't know about them anymore
+    },
   },
   "/help": {
     usage: "/help",
@@ -143,6 +154,32 @@ const commands: Record<string, Command> = {
     description: "back to the terminal",
     run: (_arg, exit) => exit(),
   },
+}
+
+function printFiles() {
+  const { print } = getChat()
+  const infos = files.list()
+  if (!infos.length) return print(<Hint>no files yet, the model can write some</Hint>)
+  const width = Math.max(...infos.map((f) => f.path.length)) + 2
+  print(
+    ...infos.map(({ path, chars }) => (
+      <>
+        <span className="text-white">{path.padEnd(width)}</span>
+        <Hint>
+          {chars} {chars === 1 ? "character" : "characters"}
+        </Hint>
+      </>
+    )),
+  )
+}
+
+function printFile(path: string) {
+  const { print } = getChat()
+  try {
+    print(files.read(path) || <Hint>the file is empty</Hint>)
+  } catch (e) {
+    print(getErrorMessage(e))
+  }
 }
 
 async function printModels() {

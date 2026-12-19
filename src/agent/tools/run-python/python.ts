@@ -1,12 +1,15 @@
-import type { Monty, MontySession } from "@pydantic/monty/wasm"
+import type { Monty, MontySession, OsCallback } from "@pydantic/monty/wasm"
+import type { FileStore } from "../../files"
 
 // Runs Python code of the model with Monty, an interpreter for a subset of Python, in a Web Worker. The code has no
-// access to the page, files or the network: there is nothing in the interpreter to reach them
+// access to the page, the user's files or the network: there is nothing in the interpreter to reach them. It can only
+// use the virtual files that are passed
 
 const LIMITS = { maxMemory: 64 * 1024 * 1024, maxFeedDurationSecs: 5 }
 const MAX_CHARS = 2000 // of the output, the result and errors: the context of the model is small
 
 const importMonty = () => import("@pydantic/monty/wasm")
+const importFilesCallback = () => import("./files-callback") // imports Monty, too
 
 let pool: Promise<Monty> | undefined
 
@@ -27,27 +30,42 @@ export interface PythonResult {
   note?: string
 }
 
+interface PythonOptions {
+  signal?: AbortSignal
+  files?: FileStore // default: no access to files
+}
+
 /**
- * Runs the code in a new session: nothing is kept from previous calls. Throws Python errors with their traceback.
+ * Runs the code in a new session: nothing is kept from previous calls, except for files. Throws Python errors with
+ * their traceback.
  * When aborted, it returns right away, but the worker is only free again after the code has ended (see LIMITS).
  */
-export function runPython(code: string, signal?: AbortSignal): Promise<PythonResult> {
+export function runPython(code: string, options: PythonOptions = {}): Promise<PythonResult> {
+  const { signal } = options
   return new Promise((resolve, reject) => {
     const onAbort = () => reject(new Error("interrupted"))
     if (signal?.aborted) return onAbort()
     signal?.addEventListener("abort", onAbort, { once: true })
-    run(code, signal)
+    run(code, options)
       .then(resolve, reject)
       .finally(() => signal?.removeEventListener("abort", onAbort))
   })
 }
 
-async function run(code: string, signal?: AbortSignal): Promise<PythonResult> {
+async function run(code: string, { signal, files }: PythonOptions): Promise<PythonResult> {
   const { MontySyntaxError, MontyError } = await importMonty()
+  const filesCallback = files && (await importFilesCallback()).createFilesCallback(files, signal)
   const sandbox = await getPool()
   signal?.throwIfAborted()
   const session = await sandbox.checkout({ limits: LIMITS, osPolicy: { sleep: "zero" } })
   let output = ""
+  let hasUsedFiles = false
+  const os: OsCallback | undefined =
+    filesCallback &&
+    ((...call) => {
+      hasUsedFiles = true
+      return filesCallback(...call)
+    })
   const printCallback = (_stream: string, text: string) => {
     if (output.length <= MAX_CHARS) output += text
   }
@@ -56,12 +74,12 @@ async function run(code: string, signal?: AbortSignal): Promise<PythonResult> {
     for (const candidate of [...assignLastExpression(code), code]) {
       output = ""
       try {
-        await session.feedRun(candidate, { printCallback })
+        await session.feedRun(candidate, { os, printCallback })
         if (candidate !== code) result = await getResult(session)
         break
       } catch (e) {
-        // raised before anything runs
-        if (!(e instanceof MontySyntaxError) || candidate === code) throw e
+        // usually raised before anything runs, but also by the code itself (raise, exec): don't write files twice
+        if (!(e instanceof MontySyntaxError) || hasUsedFiles || candidate === code) throw e
       }
     }
     if (!output && result === undefined) {
