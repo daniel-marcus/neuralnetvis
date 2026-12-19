@@ -1,9 +1,9 @@
 import { useEffect, useCallback, useTransition, useState, useRef } from "react"
 import * as tf from "@tensorflow/tfjs"
-import { useGlobalStore, setStatus, useSceneStore, clearStatus, isDebug } from "@/store"
+import { useGlobalStore, setStatus, useSceneStore, clearStatus } from "@/store"
 import { freeAllUnusedGpuBuffers } from "./free-gpu-buffers"
-import { getWeightsFromSafetensors } from "./safetensors"
-import { getCachedFetch, isModelCached, removeLegacyCache, removeOldVersions } from "./model-cache"
+import { loadPretrained } from "./load-pretrained"
+import { isModelCached, removeLegacyCache } from "./model-cache"
 import { ExtLink } from "@/components/ui-elements/buttons"
 import { useHasLesson } from "@/components/lesson"
 import { useKeyCommand } from "@/utils/key-command"
@@ -88,7 +88,7 @@ async function getPretrained(
   noWeights?: boolean,
   { signal, onCancel }: DownloadOptions = {},
 ): Promise<GetPretrainedModelResult> {
-  const { path, version, safetensors } = modelDef
+  const { path, safetensors } = modelDef
   removeLegacyCache()
   let statusId: string | undefined
   try {
@@ -105,40 +105,17 @@ async function getPretrained(
     }
     const id = setStatus(<DownloadStatus onCancel={onCancel && cancel} />, 0)
     statusId = id
-    const time = getTimer()
-    // download first (with progress), then build the model: tfjs creates all variables with random
-    // initial values before assigning the weights, see loadLayersModelFromIOHandler
-    const onProgress = (loaded: number, total: number) =>
-      setStatus(
-        <DownloadStatus {...{ loaded, total }} onCancel={onCancel && cancel} />,
-        loaded / total,
-        {
-          id,
-        },
-      )
-    const fetchFunc = await getCachedFetch(version, onProgress, signal)
-    let artifacts: tf.io.ModelArtifacts | undefined
-    if (safetensors) {
-      const modelJson = (await (await fetchFunc(path)).json()) as tf.io.ModelJSON
-      const weightsBuffer = await (await fetchFunc(safetensors.url)).arrayBuffer()
-      time("download")
-      signal?.throwIfAborted() // e.g. from the cache
-      setStatus(`Initializing model ...`, -1, { id })
-      const weightSpecs = modelJson.weightsManifest.flatMap((group) => group.weights)
-      const weightData = getWeightsFromSafetensors(weightsBuffer, weightSpecs, safetensors.mapper)
-      artifacts = { modelTopology: modelJson.modelTopology, weightSpecs, weightData }
-      time("mapping")
-    } else {
-      artifacts = await tf.io.http(path, { fetchFunc }).load?.()
-      if (!artifacts) throw new Error("No model artifacts")
-      time("download")
-      signal?.throwIfAborted()
-      setStatus(`Initializing model ...`, -1, { id })
-    }
-    const model = await tf.loadLayersModel(tf.io.fromMemory(artifacts))
-    time("init")
+    const model = await loadPretrained(modelDef, {
+      signal,
+      onProgress: (loaded, total) =>
+        setStatus(
+          <DownloadStatus {...{ loaded, total }} onCancel={onCancel && cancel} />,
+          loaded / total,
+          { id },
+        ),
+      onInit: () => setStatus(`Initializing model ...`, -1, { id }),
+    })
     clearStatus(id)
-    removeOldVersions(modelDef)
     return { model, loadState: "full" }
   } catch (e) {
     if (statusId) clearStatus(statusId)
@@ -176,15 +153,6 @@ function DownloadStatus({ loaded = 0, total, onCancel }: DownloadStatusProps) {
 async function loadTopologyOnly(path: string) {
   const { modelTopology } = (await (await fetch(path)).json()) as tf.io.ModelJSON
   return tf.loadLayersModel(tf.io.fromMemory({ modelTopology }))
-}
-
-function getTimer() {
-  let last = performance.now()
-  return (step: string) => {
-    const now = performance.now()
-    if (isDebug()) console.log(`model ${step}: ${Math.round(now - last)}ms`)
-    last = now
-  }
 }
 
 export function useModelTransition(
