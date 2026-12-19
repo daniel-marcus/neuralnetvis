@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest"
+import { runAgent } from "./loop"
+import type { AgentEvent, ChatBackend, ChatRequest, ChatResult, Tool, ToolCall } from "./types"
+
+const tool: Tool = {
+  name: "get_weather",
+  description: "",
+  parameters: {},
+  run: ({ city }) => {
+    if (city !== "Berlin") throw new Error("unknown city")
+    return { temperature: 13 }
+  },
+}
+const call = (city: string): ToolCall => ({ name: "get_weather", args: { city } })
+
+type Answer = { content?: string; toolCalls?: ToolCall[] } & Partial<Omit<ChatResult, "message">>
+
+// only messages, no tokens (as a backend behind an API), records the requests
+function createBackend(answers: Answer[]) {
+  const requests: ChatRequest[] = []
+  const backend: ChatBackend = {
+    name: "fake",
+    async *chat(request) {
+      const { content = "", toolCalls, ...rest } = answers[requests.length]
+      requests.push(request)
+      for (const text of content.split(/(?= )/)) yield { type: "text", text }
+      const message = { role: "assistant", content, toolCalls } as const
+      const stats = { promptTokens: 1, outputTokens: 1 }
+      yield { type: "done", result: { message, finishReason: "stop", stats, ...rest } }
+    },
+  }
+  return { backend, requests }
+}
+
+const messages = [{ role: "user", content: "Weather?" }] as const
+
+async function run(answers: Answer[], options: { maxSteps?: number } = {}) {
+  const { backend, requests } = createBackend(answers)
+  const events: AgentEvent[] = []
+  const request = { messages: [...messages], tools: [tool], ...options }
+  for await (const e of runAgent(backend, request)) events.push(e)
+  return { events, requests, last: events.at(-1) }
+}
+
+describe("runAgent", () => {
+  it("runs the tools and answers with their results", async () => {
+    const { events, requests } = await run([
+      { toolCalls: [call("Berlin"), call("Atlantis")] },
+      { content: "13 degrees." },
+    ])
+    expect(events.map((e) => e.type).filter((t) => t !== "text")).toEqual([
+      "generation",
+      "toolCall",
+      "toolResult",
+      "toolCall",
+      "toolResult",
+      "generation",
+    ])
+    const text = events.flatMap((e) => (e.type === "text" ? e.text : []))
+    expect(text.join("")).toBe("13 degrees.")
+    const results = events.filter((e) => e.type === "toolResult")
+    expect(results.map((r) => r.isError)).toEqual([false, true])
+    // the same message objects as in the events
+    const [first] = events.filter((e) => e.type === "generation")
+    expect(requests[1].messages).toHaveLength(4)
+    expect(requests[1].messages[1]).toBe(first.result.message)
+    expect(requests[1].messages.slice(2)).toEqual([
+      { role: "tool", name: "get_weather", content: '{"temperature": 13}' },
+      { role: "tool", name: "get_weather", content: '{"error": "unknown city"}' },
+    ])
+  })
+
+  it.each<[string, Answer, string]>([
+    ["malformed calls", { error: "malformed tool call" }, "malformed tool call"],
+    ["max. tokens", { finishReason: "length" }, "answer cut off after 1 tokens"],
+    ["a full context", { finishReason: "context" }, "answer cut off: context is full"],
+  ])("ends with an error for %s", async (_, answer, message) => {
+    expect((await run([answer])).last).toEqual({ type: "error", message })
+  })
+
+  it("ends with an error after too many steps", async () => {
+    const answer = { toolCalls: [call("Berlin")] }
+    const { last, requests } = await run([answer, answer], { maxSteps: 2 })
+    expect(requests).toHaveLength(2)
+    expect(last).toEqual({ type: "error", message: "no answer after 2 steps" })
+  })
+
+  it("ends with the error of the backend, without one if aborted", async () => {
+    const controller = new AbortController()
+    const backend: ChatBackend = {
+      name: "offline",
+      // eslint-disable-next-line require-yield
+      async *chat() {
+        throw new Error("offline")
+      },
+    }
+    const getEvents = async () => {
+      const events: AgentEvent[] = []
+      const request = { messages: [...messages], signal: controller.signal }
+      for await (const e of runAgent(backend, request)) events.push(e)
+      return events
+    }
+    expect(await getEvents()).toEqual([{ type: "error", message: "offline" }])
+    controller.abort()
+    expect(await getEvents()).toEqual([])
+  })
+
+  it("doesn't run tools after it was aborted", async () => {
+    const controller = new AbortController()
+    const { backend } = createBackend([{ toolCalls: [call("Berlin")] }])
+    const types: string[] = []
+    const request = { messages: [...messages], tools: [tool], signal: controller.signal }
+    for await (const e of runAgent(backend, request)) {
+      types.push(e.type)
+      if (e.type === "generation") controller.abort()
+    }
+    expect(types.filter((t) => t !== "text")).toEqual(["generation"])
+  })
+})

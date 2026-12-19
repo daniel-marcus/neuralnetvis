@@ -1,0 +1,76 @@
+// Agent core: no imports from the store, scenes or React
+
+export interface ToolCall {
+  name: string
+  args: Record<string, unknown>
+}
+
+export interface AssistantMessage {
+  role: "assistant"
+  content: string // without tool calls
+  toolCalls?: ToolCall[]
+}
+
+export interface ToolMessage {
+  role: "tool"
+  name: string // of the tool
+  content: string
+}
+
+export type Message = { role: "system" | "user"; content: string } | AssistantMessage | ToolMessage
+
+export interface ToolDef {
+  name: string
+  description: string
+  parameters: Record<string, unknown> // JSON schema
+}
+
+export interface Tool extends ToolDef {
+  run: (args: Record<string, unknown>) => unknown // strings as they are, anything else as JSON
+}
+
+export interface ChatOptions {
+  maxTokens?: number // per answer
+  temperature?: number // 0: always the most likely token
+  topP?: number
+}
+
+export interface ChatRequest {
+  messages: Message[]
+  tools?: ToolDef[]
+  options?: ChatOptions
+  signal?: AbortSignal // stops the answer, the part so far is still returned
+}
+
+export interface ChatResult {
+  message: AssistantMessage
+  // length: maxTokens, context: no space left
+  finishReason: "stop" | "length" | "context" | "aborted"
+  error?: string // e.g. a malformed tool call
+  stats: {
+    promptTokens: number // whole context before the answer
+    cachedTokens?: number // of promptTokens: not computed again
+    outputTokens: number
+    firstTokenMs?: number // prompt + first token
+    tokensPerSec?: number // after the first token
+  }
+  raw?: { prompt: string; output: string } // as seen by the model, incl. special tokens
+}
+
+export type ChatChunk = { type: "text"; text: string } | { type: "done"; result: ChatResult }
+
+// A chat model, e.g. in the browser or behind an API. Messages instead of tokens: the chat template is up to the
+// backend. Streams the answer's text, the last chunk is the result
+export interface ChatBackend {
+  name: string
+  contextLength?: number
+  chat: (request: ChatRequest) => AsyncGenerator<ChatChunk, void>
+}
+
+// The messages of "generation" and "toolResult" belong to the history, see runAgent
+export type AgentEvent =
+  | { type: "text"; text: string } // streamed part of an answer
+  | { type: "generation"; result: ChatResult }
+  | { type: "toolCall"; call: ToolCall }
+  | { type: "toolResult"; call: ToolCall; message: ToolMessage; isError: boolean; ms: number }
+  | { type: "error"; message: string }

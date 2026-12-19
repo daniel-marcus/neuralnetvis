@@ -1,0 +1,69 @@
+import type { AgentEvent, ChatResult, ToolCall } from "./types"
+
+// A request of the user with everything that happened to answer it, built from the events of runAgent
+
+export interface ToolRun {
+  call: ToolCall
+  result?: string // undefined: still running
+  isError?: boolean
+  ms?: number
+}
+
+export interface Step {
+  text: string // streamed
+  result?: ChatResult // undefined: still generating
+  toolRuns: ToolRun[]
+}
+
+export interface Turn {
+  prompt: string
+  steps: Step[]
+  error?: string
+  isRunning: boolean
+}
+
+export const createTurn = (prompt: string): Turn => ({ prompt, steps: [], isRunning: true })
+
+export function reduceTurn(turn: Turn, event: AgentEvent): Turn {
+  if (event.type === "error") return { ...turn, error: event.message }
+  const last = turn.steps.at(-1)
+  // text and generation start a new step after a finished one
+  const isNew = !last || (!!last.result && (event.type === "text" || event.type === "generation"))
+  const step: Step = isNew ? { text: "", toolRuns: [] } : last
+  const steps = isNew ? turn.steps : turn.steps.slice(0, -1)
+  return { ...turn, steps: [...steps, reduceStep(step, event)] }
+}
+
+function reduceStep(step: Step, event: Exclude<AgentEvent, { type: "error" }>): Step {
+  const { toolRuns } = step
+  if (event.type === "text") return { ...step, text: step.text + event.text }
+  if (event.type === "generation") {
+    return { ...step, text: event.result.message.content, result: event.result }
+  }
+  if (event.type === "toolCall") return { ...step, toolRuns: [...toolRuns, { call: event.call }] }
+  const { call, message, isError, ms } = event
+  const run: ToolRun = { call, result: message.content, isError, ms }
+  return { ...step, toolRuns: toolRuns.map((r) => (r.call === call ? run : r)) }
+}
+
+export function getTurnStats({ steps }: Turn) {
+  const stats = steps.flatMap((s) => s.result?.stats ?? [])
+  const outputTokens = stats.reduce((total, s) => total + s.outputTokens, 0)
+  // the time per token of all steps, without the prompts
+  const timed = stats.filter((s) => s.tokensPerSec)
+  const numTimed = timed.reduce((total, s) => total + s.outputTokens - 1, 0)
+  const seconds = timed.reduce((total, s) => total + (s.outputTokens - 1) / s.tokensPerSec!, 0)
+  return {
+    numSteps: steps.length,
+    numToolCalls: steps.reduce((total, s) => total + s.toolRuns.length, 0),
+    outputTokens,
+    tokensPerSec: seconds > 0 ? numTimed / seconds : undefined,
+  }
+}
+
+// splits the prompt into what was already in the context after the previous step and what is new
+export function splitPrompt(prompt: string, previous?: ChatResult) {
+  const known = previous?.raw ? previous.raw.prompt + previous.raw.output : ""
+  const start = known && prompt.startsWith(known) ? known.length : 0
+  return { known: prompt.slice(0, start), added: prompt.slice(start) }
+}

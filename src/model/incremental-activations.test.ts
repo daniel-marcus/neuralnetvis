@@ -37,8 +37,8 @@ function createDecoder() {
 const apply = (layer: tf.layers.Layer, x: tf.SymbolicTensor | tf.SymbolicTensor[]) =>
   layer.apply(x) as tf.SymbolicTensor
 
-function createLfm2() {
-  const inp = tf.input({ shape: [seqLen], dtype: "int32" })
+function createLfm2(length = seqLen) {
+  const inp = tf.input({ shape: [length], dtype: "int32" })
   let x = apply(tf.layers.embedding({ inputDim: vocabSize, outputDim: dim }), inp)
   for (const block of ["conv", "attention"]) {
     let h = apply(RMSNormalization.constructorFunc({ epsilon: 1e-5 }), x)
@@ -87,7 +87,7 @@ const maxDiff = (a: tf.Tensor, b: tf.Tensor) => tf.tidy(() => a.sub(b).abs().max
 
 describe.each([
   ["GPT-2", createDecoder],
-  ["LFM2", createLfm2],
+  ["LFM2", () => createLfm2()],
 ])("IncrementalActivations (%s)", (_, create) => {
   const model = create()
   // incl. the input layer, without the padding layers (invisible, longer sequence)
@@ -135,6 +135,30 @@ describe.each([
     tf.dispose(incremental.update(tokens.slice(0, 3), outputs))
     tf.dispose(incremental.update([5, 5], outputs)) // edited: starts over
     expect(tf.memory().numTensors).toBe(numTensors)
+    incremental.dispose()
+  })
+})
+
+describe("IncrementalActivations beyond the input length of the model", () => {
+  // no position embeddings: the weights don't depend on the length
+  const length = 3 * seqLen
+  const [model, longModel] = [createLfm2(), createLfm2(length)]
+  longModel.setWeights(model.getWeights())
+  const text = Array.from({ length }, (_, i) => (i * i + 3) % vocabSize)
+
+  it.each([
+    ["token by token", 1],
+    ["in chunks", 5],
+    ["at once", length],
+  ])("gives the probabilities of a longer model (%s)", (_, chunk) => {
+    const incremental = new IncrementalActivations(model, model.outputs)
+    const expected = longModel.predict(tf.tensor2d([text], [1, length], "int32")) as tf.Tensor
+    for (let n = chunk; n < length + chunk; n += chunk) {
+      const end = Math.min(n, length)
+      const [probs] = incremental.update(text.slice(0, end), model.outputs)!
+      expect(probs.shape).toEqual([1, 1, vocabSize])
+      expect(maxDiff(probs, expected.slice([0, end - 1], [1, 1]))).toBeLessThan(1e-5)
+    }
     incremental.dispose()
   })
 })
