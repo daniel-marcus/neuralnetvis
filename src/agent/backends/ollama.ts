@@ -18,6 +18,10 @@ const MAX_CONTEXT_LENGTH = 8192
 
 const CHARS_PER_TOKEN = 4 // rough guess, until the first answer
 
+// Ollama sends nothing while the model writes a tool call, only the complete one. Otherwise the tokens arrive
+// steadily: a longer pause is most likely a tool call
+const TOOL_CALL_PAUSE_MS = 1500
+
 export interface OllamaModel {
   name: string // incl. tag
   isRemote: boolean // runs in Ollama's cloud
@@ -121,7 +125,12 @@ export class OllamaBackend implements ChatBackend {
     let last: ResponseChunk | undefined
     try {
       const res = await request("/api/chat", { body, signal })
-      for await (const chunk of readLines(res)) {
+      for await (const chunk of withPauses(readLines(res), TOOL_CALL_PAUSE_MS)) {
+        if (!chunk) {
+          // before the first token: loading the model or computing the prompt
+          if (numChunks && usedTools.length) yield { type: "toolCallStart" }
+          continue
+        }
         if (chunk.error) throw new Error(chunk.error)
         const { message } = chunk
         if (message?.thinking || message?.content || message?.tool_calls?.length) {
@@ -228,6 +237,29 @@ function getConnectionError() {
   const isAllowed = !origin || ["localhost", "127.0.0.1"].includes(hostname) // by default
   const hint = isAllowed ? "" : ` And does it allow this page (OLLAMA_ORIGINS=${origin})?`
   return `can't connect to Ollama at ${OLLAMA_URL}, is it running?${hint}`
+}
+
+// also yields undefined (once) if the next item takes longer than the given time
+async function* withPauses<T>(items: AsyncGenerator<T, void>, ms: number) {
+  try {
+    for (;;) {
+      const next = items.next()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const pause = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ms)
+      })
+      try {
+        if (!(await Promise.race([next, pause]))) yield undefined
+      } finally {
+        clearTimeout(timer)
+      }
+      const { done, value } = await next
+      if (done) return
+      yield value
+    }
+  } finally {
+    void items.return()
+  }
 }
 
 // a JSON object per line

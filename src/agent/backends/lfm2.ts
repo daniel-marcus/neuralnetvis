@@ -72,8 +72,10 @@ export class Lfm2Backend implements ChatBackend {
       lastTokenTime = performance.now()
       if (tokens.length === 1) firstTokenTime = lastTokenTime
       if (token === this.endToken) break
-      if (token === this.callStart) isCall = true
-      else if (token === this.callEnd) isCall = false
+      if (token === this.callStart) {
+        isCall = true
+        yield { type: "toolCallStart" }
+      } else if (token === this.callEnd) isCall = false
       else if (!isCall) {
         const text = decoder.push(token)
         content += text

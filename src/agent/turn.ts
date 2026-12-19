@@ -9,9 +9,12 @@ export interface ToolRun {
   ms?: number
 }
 
+type Phase = "thinking" | "text" | "toolCall" // what the model is writing
+
 export interface Step {
   text: string // streamed
   thinking?: string // streamed
+  phase?: Phase // undefined: no token yet
   result?: ChatResult // undefined: still generating
   toolRuns: ToolRun[]
 }
@@ -38,8 +41,11 @@ export function reduceTurn(turn: Turn, event: AgentEvent): Turn {
 
 function reduceStep(step: Step, event: Exclude<AgentEvent, { type: "error" }>): Step {
   const { toolRuns } = step
-  if (event.type === "text") return { ...step, text: step.text + event.text }
-  if (event.type === "thinking") return { ...step, thinking: (step.thinking ?? "") + event.text }
+  if (event.type === "text") return { ...step, text: step.text + event.text, phase: "text" }
+  if (event.type === "thinking") {
+    return { ...step, thinking: (step.thinking ?? "") + event.text, phase: "thinking" }
+  }
+  if (event.type === "toolCallStart") return { ...step, phase: "toolCall" }
   if (event.type === "generation") {
     const { content, thinking } = event.result.message
     return { ...step, text: content, thinking, result: event.result }
@@ -48,6 +54,21 @@ function reduceStep(step: Step, event: Exclude<AgentEvent, { type: "error" }>): 
   const { call, message, isError, ms } = event
   const run: ToolRun = { call, result: message.content, isError, ms }
   return { ...step, toolRuns: toolRuns.map((r) => (r.call === call ? run : r)) }
+}
+
+const ACTIVITIES: Record<Phase, string> = {
+  thinking: "Thinking",
+  text: "Answering",
+  toolCall: "Writing tool call",
+}
+
+// of a running turn
+export function getActivity({ steps }: Turn) {
+  const last = steps.at(-1)
+  const toolRun = last?.toolRuns.find((r) => r.result === undefined)
+  if (toolRun) return `Running ${toolRun.call.name}`
+  if (!last?.phase || last.result) return "Waiting for the first token"
+  return ACTIVITIES[last.phase]
 }
 
 export function getTurnStats({ steps }: Turn) {

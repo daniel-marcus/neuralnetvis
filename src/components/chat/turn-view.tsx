@@ -1,5 +1,12 @@
-import { memo, useState, type ReactNode } from "react"
-import { getTurnStats, splitPrompt, type Step, type ToolRun, type Turn } from "@/agent/turn"
+import { memo, useEffect, useState, type ReactNode } from "react"
+import {
+  getActivity,
+  getTurnStats,
+  splitPrompt,
+  type Step,
+  type ToolRun,
+  type Turn,
+} from "@/agent/turn"
 import { Spinner, useFrame } from "../tui"
 import { Hint } from "./commands"
 import { Markdown } from "./markdown"
@@ -17,8 +24,8 @@ export const TurnView = memo(function TurnView({ turn, previous, showTrace }: Tu
   const [toggled, setToggled] = useState({ showTrace, isOpen: showTrace })
   const isOpen = toggled.showTrace === showTrace ? toggled.isOpen : showTrace
   const { steps, error, isRunning } = turn
+  const activity = getActivity(turn)
   const isAborted = steps.at(-1)?.result?.finishReason === "aborted"
-  const isWaiting = isRunning && (!steps.length || !!steps.at(-1)?.result)
   return (
     <div className="mt-[1lh]">
       <div>
@@ -28,7 +35,7 @@ export const TurnView = memo(function TurnView({ turn, previous, showTrace }: Tu
       {steps.map((step, i) => (
         <StepView key={i} step={step} />
       ))}
-      {isWaiting && <Waiting />}
+      {isRunning && <Busy key={activity} activity={activity} />}
       {isAborted && <Hint>interrupted</Hint>}
       {error && (
         <div>
@@ -112,13 +119,28 @@ const ToolResult = ({ run: { result, isError } }: { run: ToolRun }) => (
   </>
 )
 
-function Waiting() {
+function Busy({ activity }: { activity: string }) {
   const frame = useFrame(true)
+  const seconds = useSeconds()
   return (
     <div>
-      <Spinner frame={frame} />
+      <Spinner frame={frame} />{" "}
+      <Hint>
+        {activity} ...{seconds > 0 && ` ${seconds}s`}
+      </Hint>
     </div>
   )
+}
+
+// since the component was mounted
+function useSeconds() {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = performance.now()
+    const id = setInterval(() => setSeconds(Math.round((performance.now() - start) / 1000)), 1000)
+    return () => clearInterval(id)
+  }, [])
+  return seconds
 }
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { createTurn, getTurnStats, reduceTurn, splitPrompt, type Turn } from "./turn"
+import { createTurn, getActivity, getTurnStats, reduceTurn, splitPrompt, type Turn } from "./turn"
 import type { AgentEvent, ChatResult, ToolCall } from "./types"
 
 const result = (content: string, rest: Partial<ChatResult> = {}): ChatResult => ({
@@ -61,6 +61,29 @@ describe("reduceTurn", () => {
     expect(turn.steps).toHaveLength(2)
     expect(turn.error).toBe("failed")
     expect(getTurnStats(turn).tokensPerSec).toBeCloseTo(20)
+  })
+})
+
+describe("getActivity", () => {
+  it("follows the events of a turn", () => {
+    const call: ToolCall = { name: "write_file", args: {} }
+    const message = { role: "tool", name: "write_file", content: "" } as const
+    const events: [AgentEvent, string][] = [
+      [{ type: "thinking", text: "Hm" }, "Thinking"],
+      [{ type: "text", text: "One moment" }, "Answering"],
+      [{ type: "toolCallStart" }, "Writing tool call"],
+      [{ type: "generation", result: result("One moment") }, "Waiting for the first token"],
+      [{ type: "toolCall", call }, "Running write_file"],
+      [{ type: "toolResult", call, message, isError: false, ms: 1 }, "Waiting for the first token"],
+      [{ type: "toolCallStart" }, "Writing tool call"],
+    ]
+    let turn = createTurn("Hi")
+    expect(getActivity(turn)).toBe("Waiting for the first token")
+    for (const [event, activity] of events) {
+      turn = reduceTurn(turn, event)
+      expect(getActivity(turn)).toBe(activity)
+    }
+    expect(turn.steps).toHaveLength(2)
   })
 })
 

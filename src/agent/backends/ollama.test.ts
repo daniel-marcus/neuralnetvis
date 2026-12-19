@@ -40,15 +40,20 @@ const createBackend = (options = {}) =>
 
 async function run(backend: OllamaBackend, request: Partial<ChatRequest> = {}) {
   const texts = { text: "", thinking: "" }
+  const types: string[] = [] // of the chunks, without repetitions
   let result: ChatResult | undefined
   for await (const chunk of backend.chat({ messages, ...request })) {
+    if (chunk.type !== types.at(-1)) types.push(chunk.type)
     if (chunk.type === "done") result = chunk.result
-    else texts[chunk.type] += chunk.text
+    else if (chunk.type !== "toolCallStart") texts[chunk.type] += chunk.text
   }
-  return { ...texts, result: result! }
+  return { ...texts, types, result: result! }
 }
 
-afterEach(() => void vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 describe("OllamaBackend", () => {
   it("streams thinking and text, returns tool calls and stats", async () => {
@@ -81,6 +86,36 @@ describe("OllamaBackend", () => {
       outputTokens: 10,
       tokensPerSec: 20,
     })
+  })
+
+  it("takes a pause after the first token as the start of a tool call", async () => {
+    vi.useFakeTimers()
+    const lines = [{ message: { thinking: "Hm" } }, { message: { content: "Hi" } }, done]
+    mockFetch(() => {
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          for (const line of lines) {
+            await new Promise((resolve) => setTimeout(resolve, 5000))
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(line) + "\n"))
+          }
+          controller.close()
+        },
+      })
+      return new Response(body)
+    })
+    const getTypes = async (request: Partial<ChatRequest>) => {
+      const answer = run(createBackend(), request)
+      await vi.advanceTimersByTimeAsync(20_000)
+      return (await answer).types
+    }
+    expect(await getTypes({ tools: [tool] })).toEqual([
+      "thinking",
+      "toolCallStart",
+      "text",
+      "toolCallStart",
+      "done",
+    ])
+    expect(await getTypes({})).toEqual(["thinking", "text", "done"])
   })
 
   it("sends the history with tool calls and results", async () => {

@@ -62,10 +62,12 @@ export interface ChatResult {
 export type ChatChunk =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
+  | { type: "toolCallStart" }
   | { type: "done"; result: ChatResult }
 
 // A chat model, e.g. in the browser or behind an API. Messages instead of tokens: the chat template is up to the
-// backend. Streams the answer's text (and thinking), the last chunk is the result
+// backend. Streams the answer's text (and thinking), the last chunk is the result. Tool calls are only part of the
+// result: toolCallStart tells that the model is writing one, which can take a while (e.g. the content of a file)
 export interface ChatBackend {
   name: string
   contextLength?: number
@@ -76,6 +78,7 @@ export interface ChatBackend {
 export type AgentEvent =
   | { type: "text"; text: string } // streamed part of an answer
   | { type: "thinking"; text: string } // streamed, too
+  | { type: "toolCallStart" } // the model is writing a tool call
   | { type: "generation"; result: ChatResult }
   | { type: "toolCall"; call: ToolCall }
   | { type: "toolResult"; call: ToolCall; message: ToolMessage; isError: boolean; ms: number }

@@ -46,15 +46,17 @@ function createBackend(answers: string[], contextLength = 2048) {
 
 async function chat(backend: Lfm2Backend, request: ChatRequest, onText?: (text: string) => void) {
   const texts: string[] = []
+  const types: string[] = [] // of the chunks, without repetitions
   let result: ChatResult | undefined
   for await (const chunk of backend.chat(request)) {
+    if (chunk.type !== types.at(-1)) types.push(chunk.type)
     if (chunk.type === "done") result = chunk.result
-    else {
+    else if (chunk.type !== "toolCallStart") {
       texts.push(chunk.text)
       onText?.(chunk.text)
     }
   }
-  return { texts, ...result! }
+  return { texts, types, ...result! }
 }
 
 const hi: Message = { role: "user", content: "Hi" }
@@ -77,7 +79,8 @@ describe("Lfm2Backend", () => {
     const { backend } = createBackend([
       "One moment 👩‍🚀.<|tool_call_start|>[f(x=1)]<|tool_call_end|><|im_end|>",
     ])
-    const { texts, message, finishReason, raw } = await chat(backend, { messages: [hi] })
+    const { texts, types, message, finishReason, raw } = await chat(backend, { messages: [hi] })
+    expect(types).toEqual(["text", "toolCallStart", "done"])
     expect(texts.length).toBeGreaterThan(2)
     expect(texts.join("")).toBe("One moment 👩‍🚀.")
     expect(message).toEqual({
