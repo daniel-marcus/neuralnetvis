@@ -1,13 +1,14 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { dummySceneStore, useCurrScene, useGlobalStore } from "@/store"
 import { datasets } from "@/data/datasets"
 import { getDsPath } from "@/data/dataset"
 import { metadata } from "@/app/metadata"
 import { isEditable } from "@/utils/key-command"
-import type { KeyboardEvent, ReactNode } from "react"
+import { PromptInput, Screen, Spinner, useAutoScroll, useFrame, type Completion } from "./tui"
+import type { ReactNode, RefObject } from "react"
 import type { DatasetDef } from "@/data"
 
 export const TERMINAL_PATH = "/terminal"
@@ -15,7 +16,6 @@ export const TERMINAL_PATH = "/terminal"
 const READY_DELAY = 400 // ms to show the finished progress line before fading out
 const FADE_DURATION = 500 // ms
 const BAR_WIDTH = 24
-const SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 const getTerminal = () => useGlobalStore.getState().terminal
 const getScenePath = (slug: string) => `/play/${slug}`
@@ -71,12 +71,11 @@ function useCtrlC(pathname: string) {
 function TerminalView() {
   const lines = useGlobalStore((s) => s.terminal.lines)
   const pendingRun = useGlobalStore((s) => s.terminal.pendingRun)
-  const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLDivElement>(null)
   const [isLeaving, setIsLeaving] = useState(false)
+  const { scrollRef, scrollToBottom, onScroll } = useAutoScroll()
 
   useBanner()
-  useBodyScrollLock()
 
   const onReady = useCallback(() => {
     const { pendingRun: run, print, update } = getTerminal()
@@ -96,25 +95,13 @@ function TerminalView() {
     }, READY_DELAY + FADE_DURATION)
   }, [])
 
-  const scrollToBottom = useCallback(() => {
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [])
-  useLayoutEffect(scrollToBottom, [lines, pendingRun, scrollToBottom])
-
-  const focusInput = () => {
-    if (window.getSelection()?.toString()) return // allow copying output
-    inputRef.current?.focus({ preventScroll: true })
-  }
-
   return (
-    <div
-      ref={scrollRef}
-      className={`fixed inset-0 z-40 overflow-y-auto bg-background text-foreground p-main whitespace-pre-wrap wrap-break-word cursor-text transition-opacity ease-in-out ${
-        isLeaving ? "opacity-0 pointer-events-none" : ""
-      }`}
+    <Screen
+      scrollRef={scrollRef}
+      inputRef={inputRef}
+      onScroll={onScroll}
+      className={`transition-opacity ease-in-out ${isLeaving ? "opacity-0 pointer-events-none" : ""}`}
       style={{ transitionDuration: `${FADE_DURATION}ms` }}
-      onClick={focusInput}
     >
       {lines.map((line) => (
         <div key={line.id} className="min-h-lh">
@@ -124,9 +111,9 @@ function TerminalView() {
       {pendingRun ? (
         !isLeaving && <RunProgress slug={pendingRun.slug} onReady={onReady} />
       ) : (
-        <PromptInput inputRef={inputRef} onChange={scrollToBottom} />
+        <TerminalPrompt inputRef={inputRef} onActivity={scrollToBottom} />
       )}
-    </div>
+    </Screen>
   )
 }
 
@@ -148,168 +135,29 @@ const Echo = ({ cmd, suffix }: { cmd: string; suffix?: ReactNode }) => (
   </>
 )
 
-interface PromptInputProps {
-  inputRef: React.RefObject<HTMLDivElement | null>
-  onChange: () => void
+interface TerminalPromptProps {
+  inputRef: RefObject<HTMLDivElement | null>
+  onActivity: () => void
 }
 
-function PromptInput({ inputRef, onChange }: PromptInputProps) {
+function TerminalPrompt({ inputRef, onActivity }: TerminalPromptProps) {
   const router = useRouter()
-  const [value, setValue] = useState("")
-  const [caret, setCaret] = useState(0)
-  const [isFocused, setIsFocused] = useState(true)
-  const histIdx = useRef<number | null>(null) // position while browsing the history
-  const draft = useRef("") // typed line before browsing the history
-
-  // the editable element is uncontrolled: read from / write to the DOM directly
-  const readInput = () => {
-    const el = inputRef.current
-    if (!el) return
-    const text = el.textContent ?? ""
-    const newValue = text.replace(/\r?\n/g, " ") // e.g. pasted multi-line text
-    if (newValue !== text) return setInput(newValue)
-    setValue(newValue)
-    setCaret(getCaret(el) ?? newValue.length)
-  }
-
-  const setInput = (newValue: string) => {
-    setValue(newValue)
-    setCaret(newValue.length)
-    const el = inputRef.current
-    if (!el) return
-    el.textContent = newValue
-    placeCaret(el, newValue.length)
-  }
-
-  useEffect(onChange, [value, onChange])
-
-  useEffect(() => {
-    const el = inputRef.current
-    el?.focus({ preventScroll: true })
-    const onSelectionChange = () => {
-      if (!el || document.activeElement !== el) return
-      const pos = getCaret(el)
-      if (pos !== null) setCaret(pos)
-    }
-    document.addEventListener("selectionchange", onSelectionChange)
-    return () => document.removeEventListener("selectionchange", onSelectionChange)
-  }, [inputRef])
-
-  const browseHistory = (dir: -1 | 1) => {
-    const { history } = getTerminal()
-    if (!history.length) return
-    const curr = histIdx.current
-    if (curr === null && dir === 1) return
-    if (curr === null) draft.current = value
-    const next = (curr ?? history.length) + dir
-    if (next < 0) return
-    if (next >= history.length) {
-      histIdx.current = null
-      setInput(draft.current)
-    } else {
-      histIdx.current = next
-      setInput(history[next])
-    }
-  }
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const { print, clear } = getTerminal()
-    if (e.key === "Enter") {
-      e.preventDefault()
-      histIdx.current = null
-      setInput("")
-      execute(value, router)
-    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      e.preventDefault()
-      browseHistory(e.key === "ArrowUp" ? -1 : 1)
-    } else if (e.key === "Tab") {
-      e.preventDefault()
-      const { completed, options } = complete(value)
-      if (options) print(<Echo cmd={value} />, options.join("  "))
-      if (completed !== value) setInput(completed)
-    } else if (e.ctrlKey && e.key === "c") {
-      e.preventDefault()
-      print(<Echo cmd={value} suffix="^C" />)
-      histIdx.current = null
-      setInput("")
-    } else if (e.ctrlKey && e.key === "l") {
-      e.preventDefault()
-      clear()
-    } else if (e.ctrlKey && e.key === "u") {
-      e.preventDefault()
-      setInput(value.slice(caret))
-    }
-  }
-
-  const before = value.slice(0, caret)
-  const atCaret = value[caret] ?? " "
-  const after = value.slice(caret + 1)
+  const history = useGlobalStore((s) => s.terminal.history)
+  const { print, clear } = getTerminal()
   return (
-    <div className="relative">
-      <PromptLabel />
-      <span className="text-white">
-        {before}
-        <span className="relative">
-          {atCaret}
-          <span
-            key={`${value}-${caret}`} // keep the cursor solid while typing
-            aria-hidden
-            className={`absolute inset-0 ${
-              isFocused
-                ? "bg-foreground mix-blend-difference animate-blink [animation-delay:500ms] motion-reduce:animate-none"
-                : "outline outline-foreground -outline-offset-1"
-            }`}
-          />
-        </span>
-        {after}
-      </span>
-      {/* hidden editable div instead of input/textarea: password managers (e.g. the iCloud Passwords
-          extension) offer AutoFill on any form field, regardless of autoComplete="off" */}
-      <div
-        ref={inputRef}
-        contentEditable="plaintext-only"
-        suppressContentEditableWarning
-        role="textbox"
-        aria-label="Terminal input"
-        className="absolute inset-0 opacity-0 text-base whitespace-pre overflow-hidden caret-transparent cursor-text outline-none"
-        onInput={() => {
-          histIdx.current = null
-          readInput()
-        }}
-        onKeyDown={onKeyDown}
-        onFocus={() => setIsFocused(true)}
-        onBlur={() => setIsFocused(false)}
-        autoCapitalize="off"
-        autoCorrect="off"
-        spellCheck={false}
-        inputMode="text"
-        enterKeyHint="go"
-      />
-    </div>
+    <PromptInput
+      inputRef={inputRef}
+      label={<PromptLabel />}
+      ariaLabel="Terminal input"
+      history={history}
+      onSubmit={(value) => execute(value, router)}
+      onInterrupt={(value) => print(<Echo cmd={value} suffix="^C" />)}
+      onClear={clear}
+      onActivity={onActivity}
+      complete={complete}
+      onOptions={(value, options) => print(<Echo cmd={value} />, options.join("  "))}
+    />
   )
-}
-
-// caret position as text offset within the element (null if the selection is outside)
-function getCaret(el: HTMLElement) {
-  const sel = window.getSelection()
-  if (!sel?.rangeCount || !sel.focusNode || !el.contains(sel.focusNode)) return null
-  const range = document.createRange()
-  range.selectNodeContents(el)
-  range.setEnd(sel.focusNode, sel.focusOffset)
-  return range.toString().length
-}
-
-function placeCaret(el: HTMLElement, pos: number) {
-  if (document.activeElement !== el) return
-  const sel = window.getSelection()
-  const range = document.createRange()
-  const node = el.firstChild
-  if (node?.nodeType === Node.TEXT_NODE)
-    range.setStart(node, Math.min(pos, node.textContent?.length ?? 0))
-  else range.setStart(el, 0)
-  range.collapse(true)
-  sel?.removeAllRanges()
-  sel?.addRange(range)
 }
 
 // Commands
@@ -465,7 +313,7 @@ function execute(raw: string, router: Router) {
   command.run(args, router)
 }
 
-function complete(value: string): { completed: string; options?: string[] } {
+function complete(value: string): Completion {
   const parts = value.trimStart().split(/\s+/)
   const isCd = parts[0] === "cd"
   const candidates =
@@ -590,8 +438,7 @@ function RunProgress({ slug, onReady }: { slug: string; onReady: () => void }) {
   const p = isReady ? 1 : typeof percent === "number" && percent >= 0 ? percent : null
   return (
     <div>
-      <span className="text-marker">{SPINNER[frame % SPINNER.length]}</span> loading{" "}
-      <span className="text-white">{slug}</span> [
+      <Spinner frame={frame} /> loading <span className="text-white">{slug}</span> [
       {p === null ? <IndeterminateBar frame={frame} /> : <Bar percent={p} />}]
       {p !== null && ` ${Math.round(p * 100)}%`.padStart(5)} <Hint>^C to cancel</Hint>
     </div>
@@ -622,16 +469,6 @@ const IndeterminateBar = ({ frame }: { frame: number }) => {
   )
 }
 
-function useFrame(isRunning: boolean, interval = 80) {
-  const [frame, setFrame] = useState(0)
-  useEffect(() => {
-    if (!isRunning) return
-    const id = setInterval(() => setFrame((f) => f + 1), interval)
-    return () => clearInterval(id)
-  }, [isRunning, interval])
-  return frame
-}
-
 // Misc
 
 let bannerShown = false
@@ -645,12 +482,5 @@ function useBanner() {
       <Hint>type &apos;help&apos; to see available commands</Hint>,
       "",
     )
-  }, [])
-}
-
-function useBodyScrollLock() {
-  useEffect(() => {
-    document.body.classList.add("overflow-hidden")
-    return () => document.body.classList.remove("overflow-hidden")
   }, [])
 }
