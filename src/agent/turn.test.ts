@@ -37,6 +37,21 @@ describe("reduceTurn", () => {
     expect(getTurnStats(turn)).toMatchObject({ numSteps: 2, numToolCalls: 2, outputTokens: 11 })
   })
 
+  it("collects the thinking of each step", () => {
+    const message = { role: "assistant", content: "Hi", thinking: "A greeting" } as const
+    const turn = reduce([
+      { type: "thinking", text: "A " },
+      { type: "thinking", text: "greeting " },
+      { type: "text", text: "Hi" },
+      { type: "generation", result: result("Hi", { message }) },
+      { type: "thinking", text: "Next" },
+    ])
+    expect(turn.steps.map((s) => [s.thinking, s.text])).toEqual([
+      ["A greeting", "Hi"],
+      ["Next", ""],
+    ])
+  })
+
   it("adds a step without text (only tool calls) and errors", () => {
     const turn = reduce([
       { type: "generation", result: result("") },

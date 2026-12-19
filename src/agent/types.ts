@@ -8,6 +8,7 @@ export interface ToolCall {
 export interface AssistantMessage {
   role: "assistant"
   content: string // without tool calls
+  thinking?: string // before the answer, if the model does so
   toolCalls?: ToolCall[]
 }
 
@@ -57,10 +58,13 @@ export interface ChatResult {
   raw?: { prompt: string; output: string } // as seen by the model, incl. special tokens
 }
 
-export type ChatChunk = { type: "text"; text: string } | { type: "done"; result: ChatResult }
+export type ChatChunk =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "done"; result: ChatResult }
 
 // A chat model, e.g. in the browser or behind an API. Messages instead of tokens: the chat template is up to the
-// backend. Streams the answer's text, the last chunk is the result
+// backend. Streams the answer's text (and thinking), the last chunk is the result
 export interface ChatBackend {
   name: string
   contextLength?: number
@@ -70,6 +74,7 @@ export interface ChatBackend {
 // The messages of "generation" and "toolResult" belong to the history, see runAgent
 export type AgentEvent =
   | { type: "text"; text: string } // streamed part of an answer
+  | { type: "thinking"; text: string } // streamed, too
   | { type: "generation"; result: ChatResult }
   | { type: "toolCall"; call: ToolCall }
   | { type: "toolResult"; call: ToolCall; message: ToolMessage; isError: boolean; ms: number }

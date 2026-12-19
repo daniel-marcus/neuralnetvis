@@ -1,5 +1,8 @@
+import { listOllamaModels } from "@/agent/backends/ollama"
 import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
+import { BROWSER_MODEL } from "@/store/chat"
+import { selectModel } from "./session"
 import type { ReactNode } from "react"
 import type { Completion } from "../tui"
 
@@ -20,11 +23,17 @@ interface Command {
 const SETTINGS = {
   temperature: { key: "temperature", min: 0, max: 2, hint: "0: always the most likely token" },
   top_p: { key: "topP", min: 0.01, max: 1, hint: "only used with a temperature > 0" },
-  max_tokens: { key: "maxTokens", min: 1, max: 2048, hint: "per answer" },
+  max_tokens: { key: "maxTokens", min: 1, max: 8192, hint: "per answer" },
 } as const
-const DEFAULT_MAX_TOKENS = 512 // as in Lfm2Backend
+const DEFAULT_MAX_TOKENS = 512 // as in Lfm2Backend, no limit for Ollama
 
 const commands: Record<string, Command> = {
+  "/model": {
+    usage: "/model [name]",
+    description: "list the models, incl. those of a local Ollama server, or switch to one",
+    getArgs: () => [BROWSER_MODEL.name, ...getChat().ollamaModels],
+    run: (arg) => void (arg ? switchModel(arg) : printModels()),
+  },
   "/system": {
     usage: "/system [prompt | none]",
     description: "edit the system prompt",
@@ -74,9 +83,10 @@ const commands: Record<string, Command> = {
     description: "show or change the generation settings",
     getArgs: () => Object.keys(SETTINGS),
     run: (arg) => {
-      const { options, update, print } = getChat()
+      const { options, modelName, update, print } = getChat()
       if (!arg) {
-        const values = { maxTokens: DEFAULT_MAX_TOKENS, ...options }
+        const maxTokens = modelName === BROWSER_MODEL.name ? DEFAULT_MAX_TOKENS : "none"
+        const values = { maxTokens, ...options }
         return print(
           ...Object.entries(SETTINGS).map(([name, { key, hint }]) => (
             <>
@@ -134,6 +144,59 @@ const commands: Record<string, Command> = {
     run: (_arg, exit) => exit(),
   },
 }
+
+async function printModels() {
+  const { modelName, print } = getChat()
+  const models = [{ name: BROWSER_MODEL.name, note: "in your browser" }]
+  let error: string | undefined
+  try {
+    models.push(...(await fetchOllamaModels()))
+  } catch (e) {
+    error = getErrorMessage(e)
+  }
+  const width = Math.max(...models.map((m) => m.name.length)) + 2
+  print(
+    ...models.map(({ name, note }) => (
+      <>
+        <span className="text-marker">{name === modelName ? "* " : "  "}</span>
+        <span className="text-white">{name.padEnd(width)}</span>
+        <Hint>{note}</Hint>
+      </>
+    )),
+  )
+  if (error) print(<Hint>{error}</Hint>)
+}
+
+async function switchModel(arg: string) {
+  const { print } = getChat()
+  let name: string | undefined
+  if (arg.toLowerCase() === BROWSER_MODEL.name.toLowerCase()) name = BROWSER_MODEL.name
+  else {
+    try {
+      const names = (await fetchOllamaModels()).map((m) => m.name)
+      name = names.find((n) => n === arg || n === `${arg}:latest`)
+    } catch (e) {
+      return print(getErrorMessage(e))
+    }
+  }
+  if (!name) return print(`no such model: ${arg}`, <Hint>/model lists all models</Hint>)
+  const { modelName, model, isRunning } = getChat()
+  if (isRunning) return print("wait for the answer before switching the model")
+  if (name === modelName && model.status === "ready") return print(`already using ${name}`)
+  print(`model: ${name}`)
+  await selectModel(name)
+}
+
+async function fetchOllamaModels() {
+  const models = await listOllamaModels()
+  getChat().update({ ollamaModels: models.map((m) => m.name) })
+  return models.map(({ name, isRemote }) => ({
+    name,
+    note: isRemote ? "Ollama, in the cloud" : "Ollama",
+  }))
+}
+
+const getErrorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const isSetting = (name: string): name is keyof typeof SETTINGS => Object.hasOwn(SETTINGS, name)
 

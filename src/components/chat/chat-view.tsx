@@ -5,20 +5,10 @@ import { isEditable } from "@/utils/key-command"
 import { TERMINAL_PATH } from "../terminal"
 import { PromptInput, Screen, Spinner, useAutoScroll, useFrame } from "../tui"
 import { completeCommand, Hint, runCommand } from "./commands"
-import {
-  closeSession,
-  CONTEXT_LENGTH,
-  DOWNLOAD_SIZE,
-  getActiveTools,
-  loadModel,
-  MODEL_NAME,
-  openSession,
-  sendMessage,
-  stop,
-} from "./session"
+import { closeSession, getActiveTools, loadModel, openSession, sendMessage, stop } from "./session"
 import { TurnView } from "./turn-view"
+import { BROWSER_MODEL, type ChatItem } from "@/store/chat"
 import type { ChatResult } from "@/agent/types"
-import type { ChatItem } from "@/store/chat"
 
 const getChat = () => useGlobalStore.getState().chat
 
@@ -28,6 +18,7 @@ export function ChatView() {
   const showTraces = useGlobalStore((s) => s.chat.showTraces)
   const isRunning = useGlobalStore((s) => s.chat.isRunning)
   const modelStatus = useGlobalStore((s) => s.chat.model.status)
+  const modelName = useGlobalStore((s) => s.chat.modelName)
   const inputRef = useRef<HTMLDivElement>(null)
   const { scrollRef, scrollToBottom, onScroll } = useAutoScroll()
   const router = useRouter()
@@ -41,7 +32,10 @@ export function ChatView() {
 
   return (
     <Screen scrollRef={scrollRef} inputRef={inputRef} onScroll={onScroll}>
-      <div>Chat with {MODEL_NAME}, right in your browser</div>
+      <div>
+        Chat with {modelName},{" "}
+        {modelName === BROWSER_MODEL.name ? "right in your browser" : "served by Ollama"}
+      </div>
       <Hint>type a message, or /help to see available commands</Hint>
       {withPreviousResults(items).map(({ item, previous }) =>
         item.type === "turn" ? (
@@ -135,46 +129,69 @@ function useUnfocussedCtrlC(onCtrlC: () => void) {
 
 function ModelStatus() {
   const model = useGlobalStore((s) => s.chat.model)
+  const modelName = useGlobalStore((s) => s.chat.modelName)
   if (model.status === "ready") return null
   if (model.status === "unsupported") {
-    return <div>This chat needs WebGPU, which is not available in this browser.</div>
+    return (
+      <div>
+        {modelName} needs WebGPU, which is not available in this browser.{" "}
+        <Hint>/model lists the models of a local Ollama server</Hint>
+      </div>
+    )
   }
   if (model.status === "confirm") {
     return (
       <div>
-        Load {MODEL_NAME}? <Hint>{DOWNLOAD_SIZE} download (once), ~2 GB of GPU memory</Hint> [Y/n]
+        Load {modelName}?{" "}
+        {modelName === BROWSER_MODEL.name && (
+          <Hint>{BROWSER_MODEL.downloadSize} download (once), ~2 GB of GPU memory </Hint>
+        )}
+        [Y/n]
       </div>
     )
   }
   if (model.status === "error") {
-    return <div>Loading the model failed: {model.message}. Try again? [Y/n]</div>
+    return (
+      <div>
+        Loading {modelName} failed: {model.message} <br />
+        Try again? <Hint>/model switches to another one</Hint> [Y/n]
+      </div>
+    )
   }
   const { loadedBytes = 0, totalBytes = 0 } = model.status === "loading" ? model : {}
-  return <LoadingLine loadedBytes={loadedBytes} totalBytes={totalBytes} />
+  return <LoadingLine name={modelName} loadedBytes={loadedBytes} totalBytes={totalBytes} />
 }
 
 const toMb = (bytes: number) => (bytes / 1e6).toFixed(0)
 
-function LoadingLine({ loadedBytes, totalBytes }: { loadedBytes: number; totalBytes: number }) {
+interface LoadingLineProps {
+  name: string
+  loadedBytes: number
+  totalBytes: number
+}
+
+function LoadingLine({ name, loadedBytes, totalBytes }: LoadingLineProps) {
   const frame = useFrame(true)
   const isDownloading = loadedBytes < totalBytes
   return (
     <div>
-      <Spinner frame={frame} /> loading <span className="text-white">{MODEL_NAME}</span>
+      <Spinner frame={frame} /> loading <span className="text-white">{name}</span>
       {isDownloading && ` ${toMb(loadedBytes)}/${toMb(totalBytes)} MB`} <Hint>^C to cancel</Hint>
     </div>
   )
 }
 
 function StatusLine() {
+  const modelName = useGlobalStore((s) => s.chat.modelName)
+  const contextLength = useGlobalStore((s) => s.chat.contextLength)
   const contextTokens = useGlobalStore((s) => s.chat.contextTokens)
   const disabledTools = useGlobalStore((s) => s.chat.disabledTools)
   const systemPrompt = useGlobalStore((s) => s.chat.systemPrompt)
   const temperature = useGlobalStore((s) => s.chat.options.temperature)
   const numTools = getActiveTools(disabledTools).length
   const parts = [
-    MODEL_NAME,
-    `${contextTokens}/${CONTEXT_LENGTH} tokens`,
+    modelName,
+    `${contextTokens}${contextLength ? `/${contextLength}` : ""} tokens`,
     `${numTools} ${numTools === 1 ? "tool" : "tools"}`,
     `temperature ${temperature}`,
     systemPrompt && "system prompt",

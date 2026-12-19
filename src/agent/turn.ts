@@ -11,6 +11,7 @@ export interface ToolRun {
 
 export interface Step {
   text: string // streamed
+  thinking?: string // streamed
   result?: ChatResult // undefined: still generating
   toolRuns: ToolRun[]
 }
@@ -27,8 +28,9 @@ export const createTurn = (prompt: string): Turn => ({ prompt, steps: [], isRunn
 export function reduceTurn(turn: Turn, event: AgentEvent): Turn {
   if (event.type === "error") return { ...turn, error: event.message }
   const last = turn.steps.at(-1)
-  // text and generation start a new step after a finished one
-  const isNew = !last || (!!last.result && (event.type === "text" || event.type === "generation"))
+  // the parts of an answer start a new step after a finished one
+  const isToolEvent = event.type === "toolCall" || event.type === "toolResult"
+  const isNew = !last || (!!last.result && !isToolEvent)
   const step: Step = isNew ? { text: "", toolRuns: [] } : last
   const steps = isNew ? turn.steps : turn.steps.slice(0, -1)
   return { ...turn, steps: [...steps, reduceStep(step, event)] }
@@ -37,8 +39,10 @@ export function reduceTurn(turn: Turn, event: AgentEvent): Turn {
 function reduceStep(step: Step, event: Exclude<AgentEvent, { type: "error" }>): Step {
   const { toolRuns } = step
   if (event.type === "text") return { ...step, text: step.text + event.text }
+  if (event.type === "thinking") return { ...step, thinking: (step.thinking ?? "") + event.text }
   if (event.type === "generation") {
-    return { ...step, text: event.result.message.content, result: event.result }
+    const { content, thinking } = event.result.message
+    return { ...step, text: content, thinking, result: event.result }
   }
   if (event.type === "toolCall") return { ...step, toolRuns: [...toolRuns, { call: event.call }] }
   const { call, message, isError, ms } = event

@@ -28,8 +28,8 @@ export async function* runAgent(
     let result: ChatResult | undefined
     try {
       for await (const chunk of backend.chat({ messages: [...history], tools, options, signal })) {
-        if (chunk.type === "text") yield chunk
-        else result = chunk.result
+        if (chunk.type === "done") result = chunk.result
+        else yield chunk
       }
     } catch (e) {
       if (!signal?.aborted) yield { type: "error", message: getErrorMessage(e) } // e.g. fetch: AbortError

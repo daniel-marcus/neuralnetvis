@@ -3,6 +3,13 @@ import type { StateCreator } from "zustand"
 import type { Turn } from "@/agent/turn"
 import type { ChatOptions, Message } from "@/agent/types"
 
+// runs in the browser, any other model with Ollama (names with a tag: name:tag)
+export const BROWSER_MODEL = {
+  name: "LFM2.5-350M",
+  downloadSize: "709 MB",
+  contextLength: 2048, // checked up to this length, see ml-notebooks/lfm2_tools.py
+}
+
 export type ChatItem =
   | { id: number; type: "turn"; turn: Turn }
   | { id: number; type: "output"; content: ReactNode } // of commands
@@ -21,6 +28,9 @@ interface ChatState {
   disabledTools: string[]
   showTraces: boolean
   history: string[] // previous inputs, oldest first
+  modelName: string
+  contextLength?: number // of the model, undefined: not known yet
+  ollamaModels: string[] // as last listed, for the tab completion
   model: ChatModelState
   isRunning: boolean
 }
@@ -52,6 +62,9 @@ export const createChatSlice: StateCreator<ChatSlice> = (set) => {
       disabledTools: [],
       showTraces: false,
       history: [],
+      modelName: BROWSER_MODEL.name,
+      contextLength: BROWSER_MODEL.contextLength,
+      ollamaModels: [],
       model: { status: "none" },
       isRunning: false,
       update: (values) => update(() => values),

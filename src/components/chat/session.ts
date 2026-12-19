@@ -1,6 +1,7 @@
 import * as tf from "@tensorflow/tfjs"
 import { Lfm2Backend } from "@/agent/backends/lfm2"
 import { loadLfm2Codec } from "@/agent/backends/lfm2-codec"
+import { loadOllamaBackend } from "@/agent/backends/ollama"
 import { TfjsTokenModel } from "@/agent/backends/tfjs"
 import { runAgent } from "@/agent/loop"
 import { builtInTools } from "@/agent/tools"
@@ -9,19 +10,18 @@ import { loadPretrained } from "@/model/load-pretrained"
 import { isModelCached } from "@/model/model-cache"
 import { getModelDef } from "@/model/models"
 import { useGlobalStore } from "@/store"
-import type { Message } from "@/agent/types"
+import { BROWSER_MODEL } from "@/store/chat"
+import type { ChatBackend, Message } from "@/agent/types"
 
 // The model of the chat, loaded while /chat is open, and its generations. The conversation is in the store
 
-export const MODEL_NAME = "LFM2.5-350M"
-export const DOWNLOAD_SIZE = "709 MB"
-export const CONTEXT_LENGTH = 2048 // checked up to this length, see ml-notebooks/lfm2_tools.py
+const STORAGE_KEY = "chat-model"
 
 interface Session {
   loading?: AbortController
   running?: AbortController
   tokenModel?: TfjsTokenModel
-  backend?: Lfm2Backend
+  backend?: ChatBackend
 }
 
 let session: Session | undefined
@@ -34,6 +34,10 @@ export async function openSession() {
   const { update } = getChat()
   const current: Session = {}
   session = current
+  const modelName = readSelectedModel()
+  const isBrowserModel = modelName === BROWSER_MODEL.name
+  update({ modelName, contextLength: isBrowserModel ? BROWSER_MODEL.contextLength : undefined })
+  if (!isBrowserModel) return loadModel()
   if (tf.getBackend() !== "webgpu") return update({ model: { status: "unsupported" } })
   const isCached = await isModelCached(getChatModelDef())
   if (session !== current) return
@@ -41,14 +45,45 @@ export async function openSession() {
   else update({ model: { status: "confirm" } })
 }
 
+// for this and the next sessions, the conversation continues
+export async function selectModel(name: string) {
+  if (!session) return // the chat was closed in the meantime
+  closeSession()
+  try {
+    localStorage.setItem(STORAGE_KEY, name)
+  } catch {
+    // storage is blocked or full: only until the page is reloaded
+  }
+  selectedModel = name
+  await openSession()
+}
+
+let selectedModel: string | undefined
+
+function readSelectedModel() {
+  try {
+    selectedModel ??= localStorage.getItem(STORAGE_KEY) ?? undefined
+  } catch {
+    // storage is blocked
+  }
+  return selectedModel ?? BROWSER_MODEL.name
+}
+
 export async function loadModel() {
   const current = session
   if (!current || current.backend || current.loading) return
-  const { update } = getChat()
+  const { update, modelName } = getChat()
   const loading = new AbortController()
   current.loading = loading
   update({ model: { status: "loading" } })
   try {
+    if (modelName !== BROWSER_MODEL.name) {
+      const backend = await loadOllamaBackend(modelName, loading.signal)
+      if (loading.signal.aborted) return
+      current.backend = backend
+      update({ model: { status: "ready" }, contextLength: backend.contextLength })
+      return
+    }
     const [model, codec] = await Promise.all([
       loadPretrained(getChatModelDef(), {
         signal: loading.signal,
@@ -63,8 +98,8 @@ export async function loadModel() {
     const tokenModel = new TfjsTokenModel(model)
     if (loading.signal.aborted) return tokenModel.dispose()
     current.tokenModel = tokenModel
-    const options = { name: MODEL_NAME, contextLength: CONTEXT_LENGTH }
-    current.backend = new Lfm2Backend(tokenModel, codec, options)
+    const { contextLength } = BROWSER_MODEL
+    current.backend = new Lfm2Backend(tokenModel, codec, { name: modelName, contextLength })
     update({ model: { status: "ready" } })
   } catch (e) {
     if (loading.signal.aborted) return

@@ -61,8 +61,14 @@ export const TurnView = memo(function TurnView({ turn, previous, showTrace }: Tu
 
 const StepView = ({ step }: { step: Step }) => {
   const text = step.text.trim()
+  const thinking = !step.result && step.thinking?.trim() // only in the trace afterwards
   return (
     <>
+      {thinking && (
+        <div>
+          <Hint>{thinking}</Hint>
+        </div>
+      )}
       {text && <div>{text}</div>}
       {step.toolRuns.map((run, i) => (
         <div key={i}>
@@ -114,7 +120,7 @@ const formatCall = ({ name, args }: ToolCall) =>
     .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
     .join(", ")})`
 
-// Trace: what the model has really seen and written
+// Trace: what the model has really seen and written, as far as the backend knows it (raw)
 
 interface StepTraceProps {
   step: Step
@@ -124,7 +130,7 @@ interface StepTraceProps {
 
 function StepTrace({ step: { result, toolRuns }, number, previous }: StepTraceProps) {
   if (!result) return null
-  const { stats, raw, finishReason, error } = result
+  const { message, stats, raw, finishReason, error } = result
   const { promptTokens, cachedTokens, outputTokens, firstTokenMs, tokensPerSec } = stats
   return (
     <div className="my-[0.5lh] pl-[1ch] border-l border-menu-border">
@@ -144,7 +150,18 @@ function StepTrace({ step: { result, toolRuns }, number, previous }: StepTracePr
           finishReason !== "stop" && finishReason,
         ]}
       >
-        {raw && <RawText text={raw.output} />}
+        {raw ? (
+          <RawText text={raw.output} />
+        ) : (
+          <>
+            {message.thinking && (
+              <div>
+                <Hint>{message.thinking}</Hint>
+              </div>
+            )}
+            {message.content}
+          </>
+        )}
       </TraceSection>
       {error && <TraceSection title="error">{error}</TraceSection>}
       {toolRuns.map((run, i) => (
