@@ -84,6 +84,13 @@ class ReversibleEmbeddingLayer extends tf.layers.Layer {
     return shape
   }
 
+  // tfjs counts both calls as references, but a model releases each of its layers only once
+  override dispose() {
+    let result = super.dispose()
+    while (result.refCountAfterDispose > 0) result = super.dispose()
+    return result
+  }
+
   override getConfig(): tf.serialization.ConfigDict {
     const config = {
       inputDim: this.inputDim,

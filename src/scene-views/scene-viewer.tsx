@@ -2,7 +2,7 @@ import { Suspense, useContext, useEffect, useState, type RefObject } from "react
 import { SceneStoreProvider } from "@/store/scene-provider"
 import { SceneContext, useSceneStore } from "@/store"
 import { useDsDef, useDataset } from "@/data"
-import { useModel, useTraining } from "@/model"
+import { useFreeGpuMemory, useModel, useTraining } from "@/model"
 
 import { SampleName } from "./sample-name"
 import { CanvasView } from "./3d-model/canvas-view"
@@ -43,6 +43,7 @@ function SceneViewerInner(props: SceneViewerProps) {
   const ds = useDataset(shouldLoad ? dsDef : undefined) // no dataset -> no model either
   const model = useModel(ds)
   useTraining(model, ds)
+  useFreeGpuMemory(isActive)
   const view = useSceneStore((s) => s.view)
   const visIsLocked = useSceneStore((s) => s.vis.isLocked)
   const isExploring = section === "play" || !visIsLocked // learn: unlocked lesson

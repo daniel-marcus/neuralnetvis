@@ -29,6 +29,7 @@ export function useLayers() {
   }, [model, modelLoadState, task, hasInputLabels, hasOutputLabels])
 
   useEffect(() => setAllLayers(layers), [layers, setAllLayers])
+  useEffect(() => (model ? () => disposeBuffers(model) : undefined), [model])
 
   return layers
 }
@@ -154,8 +155,7 @@ interface BufferSlot {
 
 type BufferSlots = Map<number, BufferSlot> // layerIndex -> slot
 
-// keyed by model (not by name): buffers can be garbage collected together with their model,
-// and models that share a name never share slots
+// keyed by model (not by name): models that share a name never share slots
 const bufferSlotsCache = new WeakMap<tf.LayersModel, Map<string | undefined, BufferSlots>>() // model -> task -> slots
 
 // allocates slots for all layers that might be shown (incl. hidden layers), so buffers don't change when toggling them
@@ -196,6 +196,14 @@ function getBufferSlots(model: tf.LayersModel, modelKey: string, task?: string):
   })
   modelCache.set(task, slots)
   return slots
+}
+
+// Frees the GPU memory right away (LFM2.5: 262 MB): the garbage collector only knows the small JS objects.
+// If the model is shown again, three.js creates the buffers again
+function disposeBuffers(model: tf.LayersModel) {
+  for (const slots of bufferSlotsCache.get(model)?.values() ?? []) {
+    for (const buffer of new Set([...slots.values()].map((s) => s.page.actBuffer))) buffer.dispose()
+  }
 }
 
 // the visible layers that feed a layer, in the order of its inputs

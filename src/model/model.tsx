@@ -1,6 +1,7 @@
 import { useEffect, useCallback, useTransition, useState, useRef } from "react"
 import * as tf from "@tensorflow/tfjs"
 import { useGlobalStore, setStatus, useSceneStore, clearStatus, isDebug } from "@/store"
+import { freeAllUnusedGpuBuffers } from "./free-gpu-buffers"
 import { getWeightsFromSafetensors } from "./safetensors"
 import { getCachedFetch, isModelCached, removeLegacyCache, removeOldVersions } from "./model-cache"
 import { ExtLink } from "@/components/ui-elements/buttons"
@@ -244,6 +245,16 @@ function useModelDispose(model?: tf.LayersModel) {
       }
     }
   }, [model])
+}
+
+// The tile keeps its model for the preview, but not the buffers of previous computations (tfjs never frees them)
+export function useFreeGpuMemory(isActive: boolean) {
+  useEffect(() => {
+    if (!isActive) return
+    return () => {
+      if (useGlobalStore.getState().backendReady) freeAllUnusedGpuBuffers()
+    }
+  }, [isActive])
 }
 
 function manuallyDisposeUnusedTensors(model: tf.LayersModel) {
