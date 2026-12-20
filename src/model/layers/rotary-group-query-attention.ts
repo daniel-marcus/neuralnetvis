@@ -11,6 +11,8 @@ import type { LayerDef } from "./types"
 // query attention), optionally with qk-norm (RMSNorm over each head of the queries and keys, before RoPE),
 // as in Llama, Qwen or LFM2 models. Same as RotaryGroupQueryAttention in ml-notebooks/lfm2.py (Keras'
 // GroupQueryAttention + RoPE of keras_hub's RotaryEmbedding + qk-norm).
+// Only here, for LFM3 (modeling_lfm3.py in https://huggingface.co/LiquidAI/LFM3-1.7B): a gate per head, partial RoPE
+// and a sliding window.
 // references: https://github.com/keras-team/keras/blob/v3.15.1/keras/src/layers/attention/grouped_query_attention.py,
 // https://github.com/keras-team/keras-hub/blob/v0.25.0/keras_hub/src/layers/modeling/rotary_embedding.py
 
@@ -26,10 +28,12 @@ export interface RotaryGroupQueryAttentionArgs extends LayerArgs {
   numQueryHeads: number
   numKeyValueHeads: number
   useBias?: boolean // only false
-  useGate?: boolean // only false
-  slidingWindow?: number | null // only null
+  useGate?: boolean // only false (Keras: a gate per feature)
+  useHeadGate?: boolean // output of each head * sigmoid(gate), one gate per head and position
+  slidingWindow?: number | null // each position only sees the last n positions, including itself
   dropout?: number // ignored (inference)
   ropeMaxWavelength?: number
+  ropePartialFactor?: number // only this part of the features is rotated (the first frequencies), default: 1
   qkNormEpsilon?: number | null // null: no qk-norm
   kernelInitializer?: string | tf.serialization.ConfigDict
 }
@@ -44,12 +48,16 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
   private numQueryHeads: number
   private numKeyValueHeads: number
   private ropeMaxWavelength: number
+  private ropePartialFactor: number
+  private useHeadGate: boolean
+  private slidingWindow: number | null
   private qkNormEpsilon: number | null
   private kernelInitializer: Initializer
   // Keras: mha(x, x, use_causal_mask=True), kept on the layer as in Keras3MultiHeadAttentionLayer
   private useCausalMask = false
   private kernels!: Record<"query" | "key" | "value" | "output", tf.LayerVariable>
   private norms?: Record<"query" | "key", tf.LayerVariable>
+  private gate?: tf.LayerVariable
   private rope?: { cos: tf.Tensor2D; sin: tf.Tensor2D } // [positions, headDim], see getRope
   private seqLen = 0 // of the model input, if fixed: the size of the RoPE table
 
@@ -59,10 +67,8 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
 
   constructor(args: RotaryGroupQueryAttentionArgs) {
     super(args)
-    if (args.useBias || args.useGate || args.slidingWindow) {
-      throw new Error(
-        "RotaryGroupQueryAttention: use_bias, use_gate and sliding_window are not supported",
-      )
+    if (args.useBias || args.useGate) {
+      throw new Error("RotaryGroupQueryAttention: use_bias and use_gate are not supported")
     }
     if (args.numQueryHeads % args.numKeyValueHeads !== 0) {
       throw new Error(
@@ -73,12 +79,15 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
     this.numQueryHeads = args.numQueryHeads
     this.numKeyValueHeads = args.numKeyValueHeads
     this.ropeMaxWavelength = args.ropeMaxWavelength ?? 10000
+    this.ropePartialFactor = args.ropePartialFactor ?? 1
+    this.useHeadGate = args.useHeadGate ?? false
+    this.slidingWindow = args.slidingWindow ?? null
     this.qkNormEpsilon = args.qkNormEpsilon ?? null
     this.kernelInitializer = getInitializer(args.kernelInitializer ?? "glorotUniform")
   }
 
   // weights as the sublayers in Keras (EinsumDense kernels "bqm,muh->bquh" etc., RMSNormalization scales),
-  // in the order of import-keras.ts
+  // in the order of import-keras.ts (without the gate: not in the Keras class)
   override build(inputShape: tf.Shape | tf.Shape[]): void {
     const shape = (Array.isArray(inputShape[0]) ? inputShape[0] : inputShape) as tf.Shape
     const dim = shape[shape.length - 1] as number
@@ -97,6 +106,7 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
         this.addWeight(`${name}/scale`, [h], "float32", tf.initializers.ones())
       this.norms = { query: scale("query_norm"), key: scale("key_norm") }
     }
+    if (this.useHeadGate) this.gate = kernel("gate", [dim, nq])
     this.built = true
   }
 
@@ -121,16 +131,22 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
   /**
    * Self-attention of new positions x [B, T, D] to the cached positions and themselves (KV cache, see
    * IncrementalActivations). Returns the output [B, T, D] and the keys and values of all positions
-   * [B, numKeyValueHeads, S, H] (after qk-norm and RoPE).
+   * [B, numKeyValueHeads, S, H] (after qk-norm and RoPE), with a sliding window only those that the next position
+   * still sees.
    */
   attendWithCache(x: tf.Tensor, cached?: CachedKeysValues) {
-    return this.attend(x, cached)
+    const { output, key, value, numPositions } = this.attend(x, cached)
+    const numNeeded = this.slidingWindow ? this.slidingWindow - 1 : Infinity
+    const numUnused = Math.max(key.shape[2]! - numNeeded, 0)
+    const cut = (t: tf.Tensor) => (numUnused ? t.slice([0, 0, numUnused], [-1, -1, -1]) : t)
+    return { output, key: cut(key), value: cut(value), numPositions }
   }
 
   private attend(x: tf.Tensor, cached?: CachedKeysValues) {
     const [batch, numQueries, dim] = x.shape as [number, number, number]
     const [h, nq, nkv] = [this.headDim, this.numQueryHeads, this.numKeyValueHeads]
-    const offset = cached?.key.shape[2] ?? 0 // position of the first query
+    const numCached = cached?.key.shape[2] ?? 0
+    const offset = cached?.numPositions ?? numCached // position of the first query
     const flat = x.reshape([-1, dim])
     const project = (kernel: tf.LayerVariable, heads: number) =>
       flat.matMul(kernel.read().reshape([dim, heads * h])).reshape([batch, numQueries, heads, h])
@@ -156,34 +172,42 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
       groupSize * numQueries,
       h,
     ])
-    const numKeys = offset + numQueries
+    const numKeys = numCached + numQueries
     let scores = tf.matMul(groupedQ, key, false, true).reshape([batch, nq, numQueries, numKeys])
-    if (this.useCausalMask && numQueries > 1) scores = scores.add(causalAdder(numQueries, offset))
+    // a single query sees all keys: the cache holds at most slidingWindow - 1, see attendWithCache
+    if (this.useCausalMask && numQueries > 1)
+      scores = scores.add(causalAdder(numQueries, numCached, this.slidingWindow))
     const weights = tf.softmax(scores).reshape([batch, nkv, groupSize * numQueries, numKeys])
-    const attended = tf.matMul(weights, value).reshape([batch, nq, numQueries, h]) // [B, nq, T, H]
+    let attended = tf.matMul(weights, value).reshape([batch, nq, numQueries, h]) // [B, nq, T, H]
+    if (this.gate) {
+      const gate = flat.matMul(this.gate.read()).sigmoid().reshape([batch, numQueries, nq, 1])
+      attended = attended.mul(toHeadsFirst(gate))
+    }
     const output = toHeadsFirst(attended)
       .reshape([-1, nq * h])
       .matMul(this.kernels.output.read().reshape([nq * h, dim]))
       .reshape([batch, numQueries, dim])
-    return { output, key, value }
+    return { output, key, value, numPositions: offset + numQueries }
   }
 
   // cos and sin of the rotation angles for the positions offset .. offset + length - 1 [length, headDim]:
   // position * 1 / maxWavelength^(2i / headDim) for i < headDim / 2, repeated for the 2nd half of the features.
-  // The table grows as needed and is kept (positions up to the sequence length of the model)
+  // Partial RoPE: 0 for the last i (not rotated), the others are the same as for the full RoPE.
+  // The table is kept: at first for the sequence length of the model, doubled for longer texts
   private getRope(offset: number, length: number) {
     const numPositions = offset + length
     if (!this.rope || this.rope.cos.shape[0] < numPositions) {
       if (this.rope) tf.dispose([this.rope.cos, this.rope.sin])
-      const size = Math.max(numPositions, this.seqLen)
+      const size = Math.max(numPositions, this.seqLen, 2 * (this.rope?.cos.shape[0] ?? 0))
       const half = this.headDim / 2
+      const numRotated = Math.floor(Math.floor(this.ropePartialFactor * this.headDim) / 2)
       const [cos, sin] = [
         new Float32Array(size * this.headDim),
         new Float32Array(size * this.headDim),
       ]
       for (let p = 0; p < size; p++) {
         for (let i = 0; i < half; i++) {
-          const angle = p / this.ropeMaxWavelength ** ((2 * i) / this.headDim)
+          const angle = i < numRotated ? p / this.ropeMaxWavelength ** ((2 * i) / this.headDim) : 0
           for (const j of [i, i + half]) {
             cos[p * this.headDim + j] = Math.cos(angle)
             sin[p * this.headDim + j] = Math.sin(angle)
@@ -210,7 +234,10 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
       numQueryHeads: this.numQueryHeads,
       numKeyValueHeads: this.numKeyValueHeads,
       useBias: false,
+      useHeadGate: this.useHeadGate,
+      slidingWindow: this.slidingWindow,
       ropeMaxWavelength: this.ropeMaxWavelength,
+      ropePartialFactor: this.ropePartialFactor,
       qkNormEpsilon: this.qkNormEpsilon,
     }
     return { ...super.getConfig(), ...config }

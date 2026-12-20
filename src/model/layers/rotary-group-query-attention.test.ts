@@ -16,7 +16,10 @@ type AttentionLayer = tf.layers.Layer & {
   ) => CachedKeysValues & { output: tf.Tensor }
 }
 
-function createAttention(qkNorm = true) {
+const lfm3 = { useHeadGate: true, ropePartialFactor: 0.5, slidingWindow: 3 }
+type Options = Partial<typeof lfm3>
+
+function createAttention(qkNorm = true, options: Options = {}) {
   const inp = tf.input({ shape: [seqLen, dim] })
   const layer = RotaryGroupQueryAttention.constructorFunc({
     headDim,
@@ -24,6 +27,7 @@ function createAttention(qkNorm = true) {
     numKeyValueHeads,
     ropeMaxWavelength,
     qkNormEpsilon: qkNorm ? epsilon : null,
+    ...options,
   }) as AttentionLayer
   const out = layer.apply([inp, inp], { useCausalMask: true }) as tf.SymbolicTensor // as in Keras: attn(x, x)
   layer.setWeights(layer.getWeights().map((w) => tf.randomNormal(w.shape))) // incl. random qk-norm scales
@@ -35,15 +39,24 @@ const rmsNorm = (t: tf.Tensor, scale: tf.Tensor) =>
 
 // straightforward implementation: each query head i uses key/value head floor(i / groupSize) (repeated),
 // RoPE: features (j, j + headDim / 2) rotated by position / maxWavelength^(2j / headDim)
-function reference(layer: tf.layers.Layer, x: tf.Tensor, qkNorm = true) {
+function reference(
+  layer: tf.layers.Layer,
+  x: tf.Tensor,
+  qkNorm = true,
+  { useHeadGate, ropePartialFactor = 1, slidingWindow = Infinity }: Options = {},
+) {
   const norm = (t: tf.Tensor, scale: tf.Tensor) => (qkNorm ? rmsNorm(t, scale) : t)
   return tf.tidy(() => {
-    const [wq, wk, wv, wo, normQ, normK] = layer.getWeights()
+    const [wq, wk, wv, wo, normQ, normK, wGate] = layer.getWeights()
     const [batch, steps] = x.shape
     const project = (w: tf.Tensor, heads: number) =>
       tf.einsum("btd,dnh->bnth", x, w.reshape([dim, heads, headDim])) // [B, heads, T, H]
     const half = headDim / 2
-    const invFreq = tf.pow(ropeMaxWavelength, tf.range(0, half).mul(-2 / headDim))
+    const isRotated = tf
+      .range(0, half)
+      .less(ropePartialFactor * half)
+      .toFloat()
+    const invFreq = tf.pow(ropeMaxWavelength, tf.range(0, half).mul(-2 / headDim)).mul(isRotated)
     const angles = tf.range(0, steps).expandDims(1).mul(invFreq.expandDims(0)) // [T, half]
     const [cos, sin] = [tf.cos(angles), tf.sin(angles)]
     const rope = (t: tf.Tensor) => {
@@ -60,9 +73,17 @@ function reference(layer: tf.layers.Layer, x: tf.Tensor, qkNorm = true) {
     const q = rope(norm(project(wq, numQueryHeads), normQ))
     const k = repeat(rope(norm(project(wk, numKeyValueHeads), normK)))
     const v = repeat(project(wv, numKeyValueHeads))
-    const future = tf.linalg.bandPart(tf.ones([steps, steps]), 0, -1).sub(tf.eye(steps)) // above the diagonal
-    const scores = tf.matMul(q, k, false, true).div(Math.sqrt(headDim)).add(future.mul(-1e9))
-    const attended = tf.matMul(tf.softmax(scores), v) // [B, N, T, H]
+    const hidden = Array.from({ length: steps }, (_, i) =>
+      Array.from({ length: steps }, (_col, j) => (j > i || j <= i - slidingWindow ? 1 : 0)),
+    )
+    const scores = tf
+      .matMul(q, k, false, true)
+      .div(Math.sqrt(headDim))
+      .add(tf.tensor2d(hidden).mul(-1e9))
+    let attended = tf.matMul(tf.softmax(scores), v) // [B, N, T, H]
+    if (useHeadGate) {
+      attended = attended.mul(tf.einsum("btd,dn->bnt", x, wGate).sigmoid().expandDims(-1))
+    }
     return tf
       .einsum("bnth,nhd->btd", attended, wo.reshape([numQueryHeads, headDim, dim]))
       .reshape([batch, steps, dim])
@@ -104,6 +125,50 @@ describe("RotaryGroupQueryAttention", () => {
       expect(key.shape).toEqual([2, numKeyValueHeads, start + size, headDim])
     }
     expect(maxDiff(tf.concat(outputs, 1), full)).toBeLessThan(1e-4)
+  })
+
+  it.each<[string, Options]>([
+    ["a gate per head", { useHeadGate: true }],
+    ["partial RoPE", { ropePartialFactor: 0.5 }],
+    ["a sliding window", { slidingWindow: 3 }],
+    ["all of them", lfm3],
+  ])("should match the reference implementation with %s", (_name, options) => {
+    const { model, layer } = createAttention(true, options)
+    expect(layer.getWeights()).toHaveLength(options.useHeadGate ? 7 : 6)
+    const y = model.predict(x) as tf.Tensor
+    const expected = reference(layer, x, true, options)
+    expect(maxDiff(y, expected)).toBeLessThan(1e-4)
+    // the option makes a difference
+    expect(maxDiff(expected, reference(layer, x))).toBeGreaterThan(1e-2)
+  })
+
+  it("should only cache the keys and values in the sliding window", () => {
+    const { layer, model } = createAttention(true, lfm3)
+    const full = model.predict(x) as tf.Tensor
+    for (const sizes of [
+      [1, 1, 1, 1, 1, 1],
+      [5, 1],
+      [2, 4],
+      [1, 2, 3],
+    ]) {
+      let cached: CachedKeysValues | undefined
+      const outputs: tf.Tensor[] = []
+      let start = 0
+      for (const size of sizes) {
+        const result = layer.attendWithCache(x.slice([0, start], [-1, size]), cached)
+        start += size
+        outputs.push(result.output)
+        cached = result
+        expect(result.key.shape[2]).toBe(Math.min(start, lfm3.slidingWindow - 1))
+        expect(result.numPositions).toBe(start)
+      }
+      expect(maxDiff(tf.concat(outputs, 1), full), `sizes ${sizes}`).toBeLessThan(1e-4)
+    }
+  })
+
+  it("should keep the options in the config", () => {
+    const { layer } = createAttention(true, lfm3)
+    expect(layer.getConfig()).toMatchObject(lfm3)
   })
 
   it("should only support self-attention", () => {

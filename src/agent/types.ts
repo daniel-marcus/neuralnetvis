@@ -38,6 +38,7 @@ export interface ChatOptions {
   maxTokens?: number // per answer
   temperature?: number // 0: always the most likely token
   topP?: number
+  repetitionPenalty?: number // > 1: tokens that are already in the context become less likely
 }
 
 export interface ChatRequest {

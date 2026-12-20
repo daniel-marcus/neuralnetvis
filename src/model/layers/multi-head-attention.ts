@@ -262,12 +262,21 @@ export function getProjections(layer: tf.layers.Layer) {
   return layer.getClassName() === "MultiHeadAttention" ? mha.getProjections?.() : undefined
 }
 
-// keys and values of all positions so far [B, N, S, H]
-export type CachedKeysValues = { key: tf.Tensor; value: tf.Tensor }
+// keys and values of all positions so far [B, N, S, H], with a sliding window only of the last ones: numPositions is
+// the number of all positions (default: S)
+export type CachedKeysValues = { key: tf.Tensor; value: tf.Tensor; numPositions?: number }
 
-// [T, S] added to the scores: 0 for the keys up to each query's position (offset + i), -1e9 for later ones
-export function causalAdder(numQueries: number, offset: number) {
-  const allowed = tf.linalg.bandPart(tf.ones([numQueries, offset + numQueries]), -1, offset)
+// [T, S] added to the scores: 0 for the keys up to each query (offset + i), -1e9 for later ones and, with a sliding
+// window, for those before the last slidingWindow keys (incl. the query's own). offset: number of cached keys,
+// with a sliding window less than its size
+export function causalAdder(
+  numQueries: number,
+  offset: number,
+  slidingWindow: number | null = null,
+) {
+  // keys before the window: i - j > numLower (-1: no limit, at most the number of rows)
+  const numLower = slidingWindow ? Math.min(slidingWindow - 1 - offset, numQueries) : -1
+  const allowed = tf.linalg.bandPart(tf.ones([numQueries, offset + numQueries]), numLower, offset)
   return tf.scalar(1).sub(allowed).mul(-1e9)
 }
 

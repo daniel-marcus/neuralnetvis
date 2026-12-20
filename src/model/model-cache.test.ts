@@ -26,13 +26,17 @@ describe("removeOldVersions", () => {
 
   it("should remove old versions and safetensors files that no model uses anymore", async () => {
     const [lfm2, gpt2] = [getModelDef("lfm2.5-350m")!, getModelDef("gpt2")!]
+    const lfm3 = getModelDef("lfm3-1.7b")!
     const current = [
       `${ORIGIN}${lfm2.path}?v=${lfm2.version}`,
       `${lfm2.safetensors!.url}?v=${lfm2.version}`,
       `${gpt2.safetensors!.url}?v=${gpt2.version}`, // another model
+      `${lfm3.tokenizerUrl}?v=${lfm3.version}`,
       `${ORIGIN}/models/mnist/weights.bin?v=1.0`,
     ]
-    urls = new Set([...current, `${ORIGIN}${lfm2.path}?v=1.0`, OLD_LFM2])
+    const oldTokenizer =
+      "https://huggingface.co/LiquidAI/LFM3-1.7B/resolve/123/tokenizer.json?v=1.0"
+    urls = new Set([...current, `${ORIGIN}${lfm2.path}?v=1.0`, OLD_LFM2, oldTokenizer])
     await removeOldVersions(lfm2)
     expect([...urls]).toEqual(current)
   })

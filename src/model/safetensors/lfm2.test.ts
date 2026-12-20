@@ -212,3 +212,33 @@ describe("mapLfm2 with 4-bit weights", () => {
     expect(() => [...getQuantizedWeights(buffer, wrong, "lfm2")]).toThrow("expected 512 values")
   })
 })
+
+describe("mapLfm2 with the tensor names of LFM3", () => {
+  const prefix = "language_model.model.layers.0." // MLX
+  const checkpoint = {
+    [`${prefix}post_operator_norm.weight`]: tensor(d),
+    [`${prefix}post_ffn_norm.weight`]: tensor(d),
+    [`${prefix}self_attn.o_proj.weight`]: tensor(d, numHeads * headDim),
+    [`${prefix}self_attn.q_norm.weight`]: tensor(headDim),
+    [`${prefix}self_attn.k_norm.weight`]: tensor(headDim),
+    [`${prefix}self_attn.gate_proj.weight`]: tensor(numHeads, d),
+    "language_model.model.embedding_norm.weight": tensor(d),
+  }
+  const specs = [
+    spec("block_0_post_operator_norm/scale", [d]),
+    spec("block_0_post_ffn_norm/scale", [d]),
+    spec("block_0_attention/attention_output/kernel", [numHeads, headDim, d]),
+    spec("block_0_attention/query_norm/scale", [headDim]),
+    spec("block_0_attention/key_norm/scale", [headDim]),
+    spec("block_0_attention/gate/kernel", [d, numHeads]),
+    spec("final_norm/scale", [d]),
+  ]
+
+  it("should find all tensors, the Linear weights transposed", () => {
+    const buffers = getWeightsFromSafetensors(makeSafetensors(checkpoint), specs, "lfm2")
+    for (const [i, { shape, data }] of Object.values(checkpoint).entries()) {
+      const expected = shape.length > 1 ? transpose(data, shape[0]) : data
+      expect(Array.from(new Float32Array(buffers[i])), specs[i].name).toEqual(expected)
+    }
+  })
+})

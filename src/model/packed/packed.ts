@@ -49,6 +49,15 @@ export function makePackedTensor(weight: QuantizedWeight, shape: number[]) {
   const backend = tf.backend()
   if (!(backend instanceof WebGPUBackend)) throw new Error("4-bit weights need WebGPU")
   const words = packWeight(weight)
+  // tfjs requests the maximum of the GPU, which may be as low as WebGPU's default (128 MB per binding)
+  const { maxStorageBufferBindingSize, maxBufferSize } = backend.device.limits
+  const maxBytes = Math.min(maxStorageBufferBindingSize, maxBufferSize)
+  if (words.byteLength > maxBytes) {
+    const [size, max] = [words.byteLength, maxBytes].map((n) => `${Math.round(n / 1e6)} MB`)
+    throw new Error(
+      `The model is too large for this GPU: a weight has ${size}, the limit is ${max}`,
+    )
+  }
   const dataId = backend.write(words, [words.length], "int32")
   backend.uploadToGPU(dataId)
   packedInfos.set(dataId, { rows, cols, transposed, numWords: words.length, shape })

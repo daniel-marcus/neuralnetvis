@@ -2,13 +2,54 @@ import type { ReactNode } from "react"
 import type { StateCreator } from "zustand"
 import type { Turn } from "@/agent/turn"
 import type { ChatOptions, Message } from "@/agent/types"
+import type { ModelKey } from "@/model/models"
 
-// runs in the browser, any other model with Ollama (names with a tag: name:tag)
-export const BROWSER_MODEL = {
-  name: "LFM2.5-350M",
-  downloadSize: "222 MB",
-  contextLength: 2048, // checked up to this length, see ml-notebooks/lfm2_tools.py
+// These run in the browser, any other model with Ollama (names with a tag: name:tag)
+export type BrowserModelKey = Extract<ModelKey, "lfm2.5-350m" | "lfm3-1.7b">
+
+export interface BrowserModel {
+  key: BrowserModelKey
+  name: string
+  downloadSize: string
+  gpuMemory: string
+  contextLength: number
+  options: ChatOptions
 }
+
+export const BROWSER_MODELS: BrowserModel[] = [
+  {
+    key: "lfm2.5-350m",
+    name: "LFM2.5-350M",
+    downloadSize: "222 MB",
+    gpuMemory: "0.8 GB",
+    contextLength: 2048, // checked up to this length, see ml-notebooks/lfm2_tools.py
+    options: { temperature: 0, topP: 0.9, maxTokens: 512 },
+  },
+  {
+    key: "lfm3-1.7b",
+    name: "LFM3-1.7B",
+    downloadSize: "991 MB",
+    gpuMemory: "1.6 GB",
+    contextLength: 4096,
+    // recommended in generation_config.json (also top_k 50, hardly matters at this temperature). Thinks first
+    options: { temperature: 0.1, topP: 1, repetitionPenalty: 1.1, maxTokens: 2048 },
+  },
+]
+export const DEFAULT_MODEL = BROWSER_MODELS[0]
+
+export const getBrowserModel = (name: string) =>
+  BROWSER_MODELS.find((m) => m.name.toLowerCase() === name.toLowerCase())
+
+const OLLAMA_OPTIONS: ChatOptions = { temperature: 0, topP: 0.9 } // no limit for maxTokens
+
+// as set by the user, otherwise the defaults of the model
+export const getChatOptions = ({
+  modelName,
+  options,
+}: Pick<ChatState, "modelName" | "options">) => ({
+  ...(getBrowserModel(modelName)?.options ?? OLLAMA_OPTIONS),
+  ...options,
+})
 
 export type ChatItem =
   | { id: number; type: "turn"; turn: Turn }
@@ -24,7 +65,7 @@ interface ChatState {
   messages: Message[] // as seen by the model, without the system prompt
   contextTokens: number // of the last answer
   systemPrompt: string
-  options: ChatOptions
+  options: ChatOptions // only what the user has changed, see getChatOptions
   toolSwitches: Record<string, boolean> // only what the user has changed, see isToolActive
   showTraces: boolean
   history: string[] // previous inputs, oldest first
@@ -58,12 +99,12 @@ export const createChatSlice: StateCreator<ChatSlice> = (set) => {
       messages: [],
       contextTokens: 0,
       systemPrompt: "",
-      options: { temperature: 0, topP: 0.9 },
+      options: {},
       toolSwitches: {},
       showTraces: false,
       history: [],
-      modelName: BROWSER_MODEL.name,
-      contextLength: BROWSER_MODEL.contextLength,
+      modelName: DEFAULT_MODEL.name,
+      contextLength: DEFAULT_MODEL.contextLength,
       ollamaModels: [],
       model: { status: "none" },
       isRunning: false,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import * as tf from "@tensorflow/tfjs"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
-import { TfjsTokenModel } from "./tfjs"
+import { pickToken, TfjsTokenModel } from "./tfjs"
 
 const vocabSize = 11
 const config = { headDim: 4, numQueryHeads: 2, numKeyValueHeads: 1 }
@@ -11,7 +11,9 @@ function createModel(length = 8) {
   const x = tf.layers.embedding({ inputDim: vocabSize, outputDim: 8 }).apply(inp)
   const attention = RotaryGroupQueryAttention.constructorFunc(config)
   const h = attention.apply([x, x] as tf.SymbolicTensor[], { useCausalMask: true })
-  const out = tf.layers.dense({ units: vocabSize, activation: "softmax" }).apply(h)
+  // with a softmax layer: the model runs up to the logits
+  const logits = tf.layers.dense({ units: vocabSize }).apply(h)
+  const out = tf.layers.activation({ activation: "softmax" }).apply(logits)
   return tf.model({ inputs: inp, outputs: out as tf.SymbolicTensor })
 }
 
@@ -52,6 +54,27 @@ describe("TfjsTokenModel", () => {
     expect(await generate(tokenModel, continued, 3)).toEqual(answer)
   })
 
+  it("continues from a kept prompt, also after another answer", async () => {
+    const tokenModel = new TfjsTokenModel(model)
+    const run = async (prompt: number[], keepPrompt: boolean) => {
+      const tokens: number[] = []
+      const options = { maxTokens: 3, keepPrompt }
+      for await (const token of tokenModel.generate(prompt, options)) tokens.push(token)
+      return tokens
+    }
+    const answer = await run(text, true)
+    await run([...text, ...answer, 1, 2], false) // e.g. a tool result
+    const next = [...text, (answer[0] + 1) % vocabSize, 4, 5] // another continuation
+    expect(tokenModel.countCached(next)).toBe(length)
+    const { numTensors } = tf.memory()
+    const continued = await run(next, true)
+    expect(tf.memory().numTensors).toBe(numTensors)
+    expect(tokenModel.countCached(next)).toBe(next.length) // the checkpoint has moved
+    tokenModel.reset()
+    expect(tokenModel.countCached(next)).toBe(0)
+    expect(await run(next, false)).toEqual(continued)
+  })
+
   it("stops when aborted, during the prompt and the answer", async () => {
     const tokenModel = new TfjsTokenModel(model)
     const controller = new AbortController()
@@ -67,5 +90,30 @@ describe("TfjsTokenModel", () => {
     prefill.abort()
     expect((await next).done).toBe(true)
     expect(tokenModel.countCached(text)).toBeLessThan(length) // after the first chunk
+  })
+})
+
+describe("pickToken", () => {
+  const logits = [1, 2, 1.95, -1]
+  const pick = (seen: number[], options = {}) => pickToken(new Float32Array(logits), seen, options)
+
+  it("takes the most likely token, less likely if it was already seen", () => {
+    expect(pick([1])).toBe(1)
+    expect(pick([1], { repetitionPenalty: 1.1 })).toBe(2)
+    expect(pick([1, 2], { repetitionPenalty: 1.1 })).toBe(1)
+    const negative = new Float32Array([-1, -1.05]) // also less likely
+    expect(pickToken(negative, [0], { repetitionPenalty: 1.1 })).toBe(1)
+  })
+
+  it("samples with the probabilities of the softmax", () => {
+    const n = 20000
+    const temperature = 0.8
+    const counts = [0, 0, 0, 0]
+    for (let i = 0; i < n; i++) counts[pick([], { temperature, topP: 1 })]++
+    const exp = logits.map((l) => Math.exp(l / temperature))
+    const total = exp.reduce((a, b) => a + b)
+    for (const [i, count] of counts.entries()) {
+      expect(Math.abs(count / n - exp[i] / total)).toBeLessThan(0.015)
+    }
   })
 })

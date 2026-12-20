@@ -9,7 +9,14 @@ export interface ModelDef {
   lazyLoadWeights?: boolean
   // weights from a safetensors file (e.g. Hugging Face) instead of the weight files in model.json
   // is4Bit: MLX checkpoint with 4-bit weights, they stay 4-bit on the GPU with WebGPU, see model/packed
-  safetensors?: { url: string; mapper: SafetensorsMapperName; is4Bit?: boolean }
+  // needsWebGPU: too large for the float32 fallback of 4-bit weights
+  safetensors?: {
+    url: string
+    mapper: SafetensorsMapperName
+    is4Bit?: boolean
+    needsWebGPU?: boolean
+  }
+  tokenizerUrl?: string // tokenizer.json on Hugging Face, default: next to model.json
   // dsKey?: string
 }
 
@@ -120,6 +127,22 @@ const models = defineModels({
       is4Bit: true,
     },
   },
+  "lfm3-1.7b": {
+    key: "lfm3-1.7b",
+    name: "LFM3-1.7B",
+    path: "/models/lfm3-1.7b/model.json", // see scripts/lfm-model-json.mts
+    version: "1.0",
+    sourceUrl: "https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit",
+    lazyLoadWeights: true,
+    safetensors: {
+      url: "https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit/resolve/91f34088d6946482cbcae11b85d4657093618c34/model.safetensors",
+      mapper: "lfm2",
+      is4Bit: true,
+      needsWebGPU: true, // 7 GB as float32
+    },
+    tokenizerUrl:
+      "https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit/resolve/91f34088d6946482cbcae11b85d4657093618c34/tokenizer.json",
+  },
 })
 
 export type ModelKey = keyof typeof models
@@ -128,5 +151,7 @@ export function getModelDef(modelKey: ModelKey): ModelDef | undefined {
   return models[modelKey]
 }
 
-export const getSafetensorsUrls = () =>
-  Object.values<ModelDef>(models).flatMap(({ safetensors }) => safetensors?.url ?? [])
+export const getExternalUrls = ({ safetensors, tokenizerUrl }: ModelDef) =>
+  [safetensors?.url, tokenizerUrl].filter((url) => url !== undefined)
+
+export const getAllExternalUrls = () => Object.values<ModelDef>(models).flatMap(getExternalUrls)

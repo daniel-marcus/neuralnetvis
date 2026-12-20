@@ -1,4 +1,6 @@
 import { toPythonJson } from "../json"
+import { parseToolCalls } from "./lfm2-tool-calls"
+import type { ChatFormat } from "./chat-format"
 import type { Message, ToolCall, ToolDef } from "../types"
 
 // Chat template of LFM2.5 with tools, as chat_template.jinja (without images and thinking), see
@@ -48,4 +50,14 @@ function renderArg(value: unknown) {
   if (value === null || value === undefined) return "None"
   if (typeof value === "boolean") return value ? "True" : "False"
   return toPythonJson(value)
+}
+
+export const lfm2Format: ChatFormat = {
+  renderSystem,
+  renderMessage,
+  answerStart: ANSWER_START,
+  parseToolCalls,
+  end: "<|im_end|>",
+  callStart: "<|tool_call_start|>",
+  callEnd: "<|tool_call_end|>",
 }

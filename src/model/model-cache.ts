@@ -1,6 +1,6 @@
 import * as tf from "@tensorflow/tfjs"
 import { withProgress, type OnProgressCb } from "@/data/npy-loader"
-import { getSafetensorsUrls, type ModelDef } from "./models"
+import { getAllExternalUrls, getExternalUrls, type ModelDef } from "./models"
 
 // Pretrained models: the downloaded files (model.json + weights) are stored as they are in the Cache Storage.
 // model.save() to IndexedDB was very slow for large models (all weights read back from the GPU and written as
@@ -58,33 +58,36 @@ export async function getCachedFetch(
 
 const sum = (bytes: Record<string, number>) => Object.values(bytes).reduce((a, b) => a + b, 0)
 
-// all files of the model in the cache (model.json + all weight files)
-export async function isModelCached({ path, version, safetensors }: ModelDef) {
+// all files of the model in the cache (model.json + all weight files, the tokenizer if it's not in the repo)
+export async function isModelCached(modelDef: ModelDef) {
+  const { path, version, safetensors } = modelDef
   const cache = await openCache()
   const modelJson = await cache?.match(getCacheKey(path, version))
   if (!cache || !modelJson) return false
   const { weightsManifest = [] } = (await modelJson.json()) as tf.io.ModelJSON
   const modelUrl = new URL(path, location.href)
-  const weightUrls = safetensors
-    ? [safetensors.url]
+  const urls = safetensors
+    ? getExternalUrls(modelDef)
     : weightsManifest.flatMap((group) => group.paths).map((p) => new URL(p, modelUrl).href)
-  const hits = await Promise.all(weightUrls.map((url) => cache.match(getCacheKey(url, version))))
+  const hits = await Promise.all(urls.map((url) => cache.match(getCacheKey(url, version))))
   return hits.every(Boolean)
 }
 
-// removes the files of other versions of the model (same directory or safetensors file, other ?v=), and safetensors
-// files that no model uses anymore (a new version can have another URL)
-export async function removeOldVersions({ path, version, safetensors }: ModelDef) {
+// removes the files of other versions of the model (same directory or external file, other ?v=), and external files
+// that no model uses anymore (a new version can have another URL)
+export async function removeOldVersions(modelDef: ModelDef) {
+  const { path, version } = modelDef
   const cache = await openCache()
   if (!cache) return
   const modelDir = new URL(".", new URL(path, location.href)).href
-  const safetensorsUrl = safetensors && withoutVersion(new URL(safetensors.url))
-  const usedUrls = new Set(getSafetensorsUrls())
+  const externalUrls = new Set(getExternalUrls(modelDef))
+  const usedUrls = new Set(getAllExternalUrls())
   for (const request of await cache.keys()) {
     const url = new URL(request.url)
-    const isModelFile = url.href.startsWith(modelDir) || withoutVersion(url) === safetensorsUrl
+    const isModelFile = url.href.startsWith(modelDir) || externalUrls.has(withoutVersion(url))
     const isOldVersion = isModelFile && url.searchParams.get("v") !== version
-    const isUnused = url.pathname.endsWith(".safetensors") && !usedUrls.has(withoutVersion(url))
+    const isExternal = /\.safetensors$|\/resolve\/.*\/tokenizer\.json$/.test(url.pathname)
+    const isUnused = isExternal && !usedUrls.has(withoutVersion(url))
     if (isOldVersion || isUnused) await cache.delete(request)
   }
 }

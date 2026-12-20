@@ -21,6 +21,9 @@ export async function loadPretrained(
   { signal, onProgress, onInit }: LoadOptions = {},
 ) {
   const { path, version, safetensors } = modelDef
+  if (safetensors?.needsWebGPU && !canUsePackedWeights()) {
+    throw new Error(`${modelDef.name ?? modelDef.key} needs WebGPU`) // before the download
+  }
   const time = getTimer()
   // download first (with progress), then build the model: tfjs creates all variables with random
   // initial values before assigning the weights, see loadLayersModelFromIOHandler

@@ -33,70 +33,141 @@ type CachedAttentionLayer = tf.layers.Layer & {
 const isCachedAttention = (layer: tf.layers.Layer): layer is CachedAttentionLayer =>
   typeof (layer as Partial<CachedAttentionLayer>).attendWithCache === "function"
 
+// everything that depends on the text so far
+interface TextState {
+  tokens: number[]
+  rows: Map<tf.SymbolicTensor, tf.Tensor> // [1, L, ...]: the positions so far
+  cache: Map<tf.layers.Layer, CachedKeysValues> // per attention layer
+  convInputs: Map<tf.layers.Layer, tf.Tensor> // per ZeroPadding1D: its last inputs [1, before, C]
+}
+
+const createState = (): TextState => ({
+  tokens: [],
+  rows: new Map(),
+  cache: new Map(),
+  convInputs: new Map(),
+})
+
+const copy = (t: tf.Tensor) => tf.keep(t.clone()) // shares the data
+
+function copyState({ tokens, rows, cache, convInputs }: TextState): TextState {
+  return {
+    tokens: [...tokens],
+    rows: new Map([...rows].map(([key, t]) => [key, copy(t)])),
+    cache: new Map(
+      [...cache].map(([key, c]) => [key, { ...c, key: copy(c.key), value: copy(c.value) }]),
+    ),
+    convInputs: new Map([...convInputs].map(([key, t]) => [key, copy(t)])),
+  }
+}
+
+function disposeState({ rows, cache, convInputs }: TextState) {
+  tf.dispose([...rows.values(), ...convInputs.values()])
+  for (const { key, value } of cache.values()) tf.dispose([key, value])
+}
+
+const isPrefix = (start: number[], tokens: number[]) =>
+  start.length <= tokens.length && start.every((token, i) => token === tokens[i])
+
+interface IncrementalOptions {
+  // only the last position of the outputs [1, 1, ...] is needed (text generation): the layers that compute each
+  // position on its own before a single output, e.g. the projection to the vocabulary, skip the other positions
+  isLastOnly?: boolean
+}
+
 /**
  * Activations of the visualized layers for a growing text (autocomplete, typing at the end): only the new
  * positions are computed, the previous ones are kept. The attention layers cache the keys and values of all
  * positions so far (KV cache), the causal paddings of convolutions the last positions before the new ones,
- * the other layers compute each position on its own. An edited text starts over.
+ * the other layers compute each position on its own. An edited text starts over, or continues from the
+ * checkpoint if it still starts with the same tokens (the state can't be shortened to any other position: the caches
+ * of convolutions and sliding windows only have the last positions).
  * Only the text's tokens are computed: padding positions are zeros (full forward pass: padding tokens).
  */
 export class IncrementalActivations {
-  private tokens: number[] = []
-  private rows = new Map<tf.SymbolicTensor, tf.Tensor>() // [1, L, ...]: the positions so far
-  private cache = new Map<tf.layers.Layer, CachedKeysValues>() // per attention layer
-  private convInputs = new Map<tf.layers.Layer, tf.Tensor>() // per ZeroPadding1D: its last inputs [1, before, C]
+  private state = createState()
+  private checkpoint?: TextState
   private order: tf.SymbolicTensor[]
+  private isLastOnly: boolean
+  private lastOnlyStart?: tf.SymbolicTensor // isLastOnly: only the last position of it is used
   private isDisposed = false
 
   constructor(
     private model: tf.LayersModel,
     private outputs: tf.SymbolicTensor[], // all visualized layers
+    { isLastOnly = false }: IncrementalOptions = {},
   ) {
-    this.order = getExecutionOrder(model.outputs)
+    this.order = getExecutionOrder(isLastOnly ? outputs : model.outputs)
+    this.isLastOnly = isLastOnly
+    if (isLastOnly && outputs.length === 1) this.lastOnlyStart = getPositionwiseStart(outputs[0])
     const unsupported = this.order.find((t) => !isSupported(t))
     if (unsupported) throw new Error(`${unsupported.sourceLayer.getClassName()} not supported`)
+  }
+
+  // number of tokens that don't have to be computed again
+  countCached(tokens: number[]) {
+    return this.getReusable(tokens)?.tokens.length ?? 0
+  }
+
+  private getReusable(tokens: number[]) {
+    return [this.state, this.checkpoint].find((s) => s && isPrefix(s.tokens, tokens))
+  }
+
+  // later texts that start with the current one can continue from here. Replaces the last checkpoint
+  setCheckpoint() {
+    if (this.isDisposed) return
+    if (this.checkpoint) disposeState(this.checkpoint)
+    this.checkpoint = copyState(this.state)
   }
 
   // [1, seqLen, ...] for the requested outputs, the model output only at the last token [1, 1, ...]
   // undefined if disposed in the meantime (e.g. new model)
   update(tokens: number[], requested: tf.SymbolicTensor[]): tf.Tensor[] | undefined {
     if (this.isDisposed) return
-    const isAppended = this.tokens.every((token, i) => token === tokens[i])
-    if (!isAppended || tokens.length < this.tokens.length) this.reset()
-    const newTokens = tokens.slice(this.tokens.length)
+    const reusable = this.getReusable(tokens)
+    if (!reusable) this.reset()
+    else if (reusable !== this.state) {
+      disposeState(this.state)
+      this.state = copyState(reusable)
+    }
+    const newTokens = tokens.slice(this.state.tokens.length)
     if (newTokens.length) this.append(newTokens)
     const seqLen = this.model.inputs[0].shape[1]!
     return tf.tidy(() =>
       requested.map((output) => {
-        const rows = this.rows.get(output)!
-        if (output === this.model.outputs[0]) return rows.clone()
+        const rows = this.state.rows.get(output)!
+        if (this.hasLastRowOnly(output)) return rows.clone()
         const padding = rows.shape.map((size, axis) => [0, axis === 1 ? seqLen - size : 0])
         return tf.pad(rows, padding as [number, number][])
       }),
     )
   }
 
+  // the model output (vocabulary size)
+  private hasLastRowOnly(output: tf.SymbolicTensor) {
+    return this.isLastOnly || output === this.model.outputs[0]
+  }
+
   private append(newTokens: number[]) {
     const newRows = this.run(newTokens)
     for (const [i, output] of this.outputs.entries()) {
-      const prev = this.rows.get(output)
-      const isModelOutput = output === this.model.outputs[0] // only the last position (vocabulary size)
+      const prev = this.state.rows.get(output)
       const rows = tf.tidy(() =>
-        isModelOutput
-          ? newRows[i].slice([0, newTokens.length - 1], [1, 1])
+        this.hasLastRowOnly(output)
+          ? newRows[i].slice([0, newRows[i].shape[1]! - 1], [1, 1])
           : prev
             ? tf.concat([prev, newRows[i]], 1)
             : newRows[i].clone(),
       )
-      this.rows.set(output, rows)
+      this.state.rows.set(output, rows)
       tf.dispose([prev, newRows[i]].filter((t) => !!t))
     }
-    this.tokens.push(...newTokens)
+    this.state.tokens.push(...newTokens)
   }
 
   // the outputs at the new positions [1, T, ...], walks the model graph with only the new tokens
   private run(newTokens: number[]) {
-    const offset = this.tokens.length
+    const offset = this.state.tokens.length
     return tf.tidy(() => {
       const input = tf.tensor2d([newTokens], [1, newTokens.length], "int32")
       const values = new Map<tf.SymbolicTensor, tf.Tensor>([[this.model.inputs[0], input]])
@@ -112,16 +183,19 @@ export class IncrementalActivations {
             : layer instanceof ZeroPadding1DLayer
               ? this.padCausal(layer, inputs[0])
               : layer.apply(inputs)
-        values.set(symbolic, output as tf.Tensor)
+        const value = output as tf.Tensor
+        const isCut = symbolic === this.lastOnlyStart
+        values.set(symbolic, isCut ? value.slice([0, value.shape[1]! - 1], [1, 1]) : value)
       }
       return this.outputs.map((t) => values.get(t)!)
     })
   }
 
   private attend(layer: CachedAttentionLayer, x: tf.Tensor) {
-    const prev = this.cache.get(layer)
-    const { output, key, value } = layer.attendWithCache(x, prev)
-    this.cache.set(layer, { key: tf.keep(key), value: tf.keep(value) })
+    const { cache } = this.state
+    const prev = cache.get(layer)
+    const { output, key, value, numPositions } = layer.attendWithCache(x, prev)
+    cache.set(layer, { key: tf.keep(key), value: tf.keep(value), numPositions })
     if (prev) tf.dispose([prev.key, prev.value])
     return output
   }
@@ -130,27 +204,42 @@ export class IncrementalActivations {
   // zeros (at the start of the text: zeros), so that the following DepthwiseConv1D (valid) computes the new ones
   private padCausal(layer: ZeroPadding1DLayer, x: tf.Tensor) {
     const [before] = layer.padding
-    const prev = this.convInputs.get(layer) ?? tf.zeros([1, before, x.shape[2]!])
+    const { convInputs } = this.state
+    const prev = convInputs.get(layer) ?? tf.zeros([1, before, x.shape[2]!])
     const padded = tf.concat([prev, x], 1)
-    this.convInputs.set(layer, tf.keep(padded.slice([0, padded.shape[1]! - before], [1, before])))
+    convInputs.set(layer, tf.keep(padded.slice([0, padded.shape[1]! - before], [1, before])))
     prev.dispose()
     return padded
   }
 
   reset() {
-    tf.dispose([...this.rows.values()])
-    this.rows.clear()
-    for (const { key, value } of this.cache.values()) tf.dispose([key, value])
-    this.cache.clear()
-    tf.dispose([...this.convInputs.values()])
-    this.convInputs.clear()
-    this.tokens = []
+    disposeState(this.state)
+    this.state = createState()
+    if (this.checkpoint) disposeState(this.checkpoint)
+    this.checkpoint = undefined
   }
 
   dispose() {
     this.reset()
     this.isDisposed = true
   }
+}
+
+// layers with one input that compute each position on its own
+const POSITIONWISE_LAYERS = new Set([
+  "Activation",
+  "Dense",
+  "Dropout",
+  "LayerNormalization",
+  "RMSNormalization",
+  "ReversibleEmbedding",
+])
+
+// the first tensor before the output with only such layers in between
+function getPositionwiseStart(output: tf.SymbolicTensor) {
+  let start = output
+  while (POSITIONWISE_LAYERS.has(start.sourceLayer.getClassName())) start = start.inputs[0]
+  return start
 }
 
 // convolutions only after a causal padding (kernelSize - 1 before, none after), see padCausal

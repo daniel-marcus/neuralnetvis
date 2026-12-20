@@ -1,6 +1,5 @@
-import { StreamDecoder, type TokenCodec } from "./lfm2-codec"
-import { ANSWER_START, renderMessage, renderSystem } from "./lfm2-template"
-import { parseToolCalls } from "./lfm2-tool-calls"
+import { StreamDecoder, type TokenCodec } from "./codec"
+import type { ChatFormat } from "./chat-format"
 import type {
   AssistantMessage,
   ChatBackend,
@@ -14,33 +13,40 @@ import type { TokenModel } from "./tfjs"
 
 const DEFAULT_MAX_TOKENS = 512
 
-interface Lfm2Options {
+interface BrowserBackendOptions {
   name: string
+  format: ChatFormat
   contextLength: number // prompt and answers of the whole chat
 }
 
-// LFM2.5 with its chat template and tool calls
-export class Lfm2Backend implements ChatBackend {
+type Phase = "thinking" | "text" | "toolCall" // of an answer
+
+// A model in the browser with its chat template and tool calls
+export class BrowserBackend implements ChatBackend {
   name: string
   contextLength: number
   // The answers' tokens as they were generated: encoding their text again could give other tokens, then the
   // KV cache would start over. Messages from elsewhere (or copies) are encoded with the template
   private generated = new WeakMap<Message, number[]>()
+  private format: ChatFormat
   private endToken: number
   private callStart: number
   private callEnd: number
+  private thinkingEnd?: number
 
   constructor(
     private model: TokenModel,
     private codec: TokenCodec,
-    { name, contextLength }: Lfm2Options,
+    { name, format, contextLength }: BrowserBackendOptions,
   ) {
     this.name = name
     this.contextLength = contextLength
+    this.format = format
     const getToken = (text: string) => codec.encode(text)[0]
-    this.endToken = getToken("<|im_end|>")
-    this.callStart = getToken("<|tool_call_start|>")
-    this.callEnd = getToken("<|tool_call_end|>")
+    this.endToken = getToken(format.end)
+    this.callStart = getToken(format.callStart)
+    this.callEnd = getToken(format.callEnd)
+    if (format.thinkingEnd) this.thinkingEnd = getToken(format.thinkingEnd)
   }
 
   async *chat({
@@ -60,35 +66,47 @@ export class Lfm2Backend implements ChatBackend {
 
     const tokens: number[] = []
     const decoder = new StreamDecoder(this.codec)
-    let content = ""
-    let isCall = false
+    const texts = { thinking: "", text: "" }
+    let phase: Phase = this.thinkingEnd === undefined ? "text" : "thinking"
     const limit = Math.min(maxTokens, space)
     for await (const token of this.model.generate(prompt, {
       ...sampling,
       maxTokens: limit,
       signal,
+      // the next turn continues after the question: without the thinking of this one
+      keepPrompt: this.thinkingEnd !== undefined && messages.at(-1)?.role === "user",
     })) {
       tokens.push(token)
       lastTokenTime = performance.now()
       if (tokens.length === 1) firstTokenTime = lastTokenTime
       if (token === this.endToken) break
-      if (token === this.callStart) {
-        isCall = true
-        yield { type: "toolCallStart" }
-      } else if (token === this.callEnd) isCall = false
-      else if (!isCall) {
-        const text = decoder.push(token)
-        content += text
-        if (text) yield { type: "text", text }
+      let next: Phase = phase
+      if (phase === "thinking") {
+        if (token === this.thinkingEnd) next = "text"
+      } else if (token === this.callStart) next = "toolCall"
+      else if (token === this.callEnd) next = "text"
+      const isText = next === phase && token !== this.callEnd && phase !== "toolCall"
+      if (phase !== "toolCall") {
+        const text = isText ? decoder.push(token) : decoder.flush()
+        texts[phase] += text
+        if (text) yield { type: phase, text }
       }
+      if (next === "toolCall" && phase !== next) yield { type: "toolCallStart" }
+      phase = next
     }
     const rest = decoder.flush()
-    if (rest) yield { type: "text", text: rest }
+    if (rest && phase !== "toolCall") {
+      texts[phase] += rest
+      yield { type: phase, text: rest }
+    }
 
     const output = this.codec.decode(tokens)
     const isFinished = tokens.at(-1) === this.endToken
-    const { calls, error } = isFinished ? parseToolCalls(output) : { calls: [], error: undefined }
-    const message: AssistantMessage = { role: "assistant", content: (content + rest).trim() }
+    const { calls, error } = isFinished
+      ? this.parseAnswer(tokens, phase, tools)
+      : { calls: [], error: undefined }
+    const message: AssistantMessage = { role: "assistant", content: texts.text.trim() }
+    if (texts.thinking.trim()) message.thinking = texts.thinking.trim()
     if (calls.length) message.toolCalls = calls
     this.generated.set(message, isFinished ? tokens : [...tokens, this.endToken])
 
@@ -115,19 +133,30 @@ export class Lfm2Backend implements ChatBackend {
     yield { type: "done", result }
   }
 
+  private parseAnswer(tokens: number[], phase: Phase, tools?: ToolDef[]) {
+    if (phase === "thinking") return { calls: [], error: "no answer after the thinking" }
+    // not the calls that the model has only thought about
+    const start = this.thinkingEnd === undefined ? 0 : tokens.indexOf(this.thinkingEnd) + 1
+    return this.format.parseToolCalls(this.codec.decode(tokens.slice(start)), tools)
+  }
+
   private encodePrompt(messages: Message[], tools?: ToolDef[]) {
+    const { renderSystem, renderMessage, answerStart, thinkingEnd } = this.format
+    const lastQuestion = messages.findLastIndex((m) => m.role === "user")
     const [first] = messages
     const systemPrompt = first?.role === "system" ? first.content : undefined
     const tokens: number[] = []
     let text = renderSystem(systemPrompt, tools) // not encoded yet
-    for (const message of first?.role === "system" ? messages.slice(1) : messages) {
+    for (const [i, message] of messages.entries()) {
+      if (i === 0 && message.role === "system") continue
+      const isCurrentTurn = i > lastQuestion
       const generated = this.generated.get(message)
-      if (generated) {
-        tokens.push(...this.codec.encode(text + ANSWER_START), ...generated)
+      if (generated && (isCurrentTurn || !thinkingEnd)) {
+        tokens.push(...this.codec.encode(text + answerStart), ...generated)
         text = "\n"
-      } else text += renderMessage(message)
+      } else text += renderMessage(message, isCurrentTurn)
     }
-    tokens.push(...this.codec.encode(text + ANSWER_START))
+    tokens.push(...this.codec.encode(text + answerStart))
     return tokens
   }
 }

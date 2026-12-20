@@ -1,0 +1,348 @@
+{
+  "generatedBy": "ml-notebooks/lfm3_reference.py",
+  "prompts": [
+    {
+      "messages": [
+        {
+          "role": "user",
+          "content": " Hi\n"
+        }
+      ],
+      "tools": [],
+      "prompt": "<|startoftext|><|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>"
+    },
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are a helpful assistant.\n"
+        },
+        {
+          "role": "user",
+          "content": " Hi\n"
+        }
+      ],
+      "tools": [],
+      "prompt": "<|startoftext|><|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>"
+    },
+    {
+      "messages": [
+        {
+          "role": "user",
+          "content": " Hi\n"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string",
+                  "description": "Name of the city"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": ["celsius", "fahrenheit"]
+                }
+              },
+              "required": ["city"]
+            }
+          }
+        }
+      ],
+      "prompt": "<|startoftext|><|im_start|>system\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the current weather for a city\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"Name of the city\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"celsius\", \"fahrenheit\"]}}, \"required\": [\"city\"]}}\n</tools><|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>"
+    },
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are a helpful assistant.\n"
+        },
+        {
+          "role": "user",
+          "content": "Wie ist das Wetter in München? Schreib es in eine Datei."
+        },
+        {
+          "role": "assistant",
+          "thinking": "Two steps.",
+          "content": "One moment.",
+          "tool_calls": [
+            {
+              "function": {
+                "name": "get_weather",
+                "arguments": {
+                  "city": "München"
+                }
+              }
+            },
+            {
+              "function": {
+                "name": "write_file",
+                "arguments": {
+                  "path": "a.py",
+                  "content": "print(\"<b>ä</b>\")\n\nif a < b:\n\tpass\n",
+                  "append": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "{\"condition\": \"snow\", \"temperature\": -2}"
+        },
+        {
+          "role": "tool",
+          "content": "ok"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "function": {
+                "name": "plot",
+                "arguments": {
+                  "points": [
+                    [1, 2.5],
+                    [3, null]
+                  ],
+                  "options": {
+                    "title": "T",
+                    "grid": false
+                  },
+                  "size": 3
+                }
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": ""
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string",
+                  "description": "Name of the city"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": ["celsius", "fahrenheit"]
+                }
+              },
+              "required": ["city"]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "write_file",
+            "description": "Write a text file",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "append": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["path"]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "plot",
+            "description": "Plot points",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "points": {
+                  "type": "array"
+                },
+                "options": {
+                  "type": "object"
+                },
+                "size": {
+                  "type": "integer"
+                }
+              },
+              "required": ["points"]
+            }
+          }
+        }
+      ],
+      "prompt": "<|startoftext|><|im_start|>system\nYou are a helpful assistant.\n\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the current weather for a city\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"Name of the city\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"celsius\", \"fahrenheit\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"write_file\", \"description\": \"Write a text file\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}, \"content\": {\"type\": \"string\"}, \"append\": {\"type\": \"boolean\"}}, \"required\": [\"path\"]}}\n{\"name\": \"plot\", \"description\": \"Plot points\", \"parameters\": {\"type\": \"object\", \"properties\": {\"points\": {\"type\": \"array\"}, \"options\": {\"type\": \"object\"}, \"size\": {\"type\": \"integer\"}}, \"required\": [\"points\"]}}\n</tools><|im_end|>\n<|im_start|>user\nWie ist das Wetter in München? Schreib es in eine Datei.<|im_end|>\n<|im_start|>assistant\n<think>Two steps.</think>One moment.<tool_call>\n<function=get_weather>\n<parameter=city>\nMünchen\n</parameter>\n</function>\n</tool_call>\n\n<tool_call>\n<function=write_file>\n<parameter=path>\na.py\n</parameter>\n<parameter=content>\nprint(\"<b>ä</b>\")\n\nif a < b:\n\tpass\n\n</parameter>\n<parameter=append>\ntrue\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>tool\n<tool_response>\n{\"condition\": \"snow\", \"temperature\": -2}\n</tool_response><|im_end|>\n<|im_start|>tool\n<tool_response>\nok\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think></think><tool_call>\n<function=plot>\n<parameter=points>\n[[1, 2.5], [3, null]]\n</parameter>\n<parameter=options>\n{\"title\": \"T\", \"grid\": false}\n</parameter>\n<parameter=size>\n3\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>tool\n<tool_response>\n\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>"
+    },
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are a helpful assistant.\n"
+        },
+        {
+          "role": "user",
+          "content": "Wie ist das Wetter in München? Schreib es in eine Datei."
+        },
+        {
+          "role": "assistant",
+          "thinking": "Two steps.",
+          "content": "One moment.",
+          "tool_calls": [
+            {
+              "function": {
+                "name": "get_weather",
+                "arguments": {
+                  "city": "München"
+                }
+              }
+            },
+            {
+              "function": {
+                "name": "write_file",
+                "arguments": {
+                  "path": "a.py",
+                  "content": "print(\"<b>ä</b>\")\n\nif a < b:\n\tpass\n",
+                  "append": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": "{\"condition\": \"snow\", \"temperature\": -2}"
+        },
+        {
+          "role": "tool",
+          "content": "ok"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "function": {
+                "name": "plot",
+                "arguments": {
+                  "points": [
+                    [1, 2.5],
+                    [3, null]
+                  ],
+                  "options": {
+                    "title": "T",
+                    "grid": false
+                  },
+                  "size": 3
+                }
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": ""
+        },
+        {
+          "role": "assistant",
+          "thinking": "Done.\n",
+          "content": "Es schneit."
+        },
+        {
+          "role": "user",
+          "content": "Danke!"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string",
+                  "description": "Name of the city"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": ["celsius", "fahrenheit"]
+                }
+              },
+              "required": ["city"]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "write_file",
+            "description": "Write a text file",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "append": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["path"]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "plot",
+            "description": "Plot points",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "points": {
+                  "type": "array"
+                },
+                "options": {
+                  "type": "object"
+                },
+                "size": {
+                  "type": "integer"
+                }
+              },
+              "required": ["points"]
+            }
+          }
+        }
+      ],
+      "prompt": "<|startoftext|><|im_start|>system\nYou are a helpful assistant.\n\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the current weather for a city\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"Name of the city\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"celsius\", \"fahrenheit\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"write_file\", \"description\": \"Write a text file\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}, \"content\": {\"type\": \"string\"}, \"append\": {\"type\": \"boolean\"}}, \"required\": [\"path\"]}}\n{\"name\": \"plot\", \"description\": \"Plot points\", \"parameters\": {\"type\": \"object\", \"properties\": {\"points\": {\"type\": \"array\"}, \"options\": {\"type\": \"object\"}, \"size\": {\"type\": \"integer\"}}, \"required\": [\"points\"]}}\n</tools><|im_end|>\n<|im_start|>user\nWie ist das Wetter in München? Schreib es in eine Datei.<|im_end|>\n<|im_start|>assistant\n<think></think>One moment.<tool_call>\n<function=get_weather>\n<parameter=city>\nMünchen\n</parameter>\n</function>\n</tool_call>\n\n<tool_call>\n<function=write_file>\n<parameter=path>\na.py\n</parameter>\n<parameter=content>\nprint(\"<b>ä</b>\")\n\nif a < b:\n\tpass\n\n</parameter>\n<parameter=append>\ntrue\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>tool\n<tool_response>\n{\"condition\": \"snow\", \"temperature\": -2}\n</tool_response><|im_end|>\n<|im_start|>tool\n<tool_response>\nok\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think></think><tool_call>\n<function=plot>\n<parameter=points>\n[[1, 2.5], [3, null]]\n</parameter>\n<parameter=options>\n{\"title\": \"T\", \"grid\": false}\n</parameter>\n<parameter=size>\n3\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>tool\n<tool_response>\n\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think></think>Es schneit.<|im_end|>\n<|im_start|>user\nDanke!<|im_end|>\n<|im_start|>assistant\n<think>"
+    }
+  ]
+}

@@ -91,7 +91,7 @@ export class OllamaBackend implements ChatBackend {
   async *chat({
     messages,
     tools = [],
-    options: { maxTokens = Infinity, temperature, topP } = {},
+    options: { maxTokens = Infinity, temperature, topP, repetitionPenalty } = {},
     signal,
   }: ChatRequest): AsyncGenerator<ChatChunk, void> {
     const usedTools = this.supportsTools ? tools : [] // an error otherwise
@@ -115,6 +115,7 @@ export class OllamaBackend implements ChatBackend {
         num_predict: Math.min(maxTokens, space),
         temperature,
         top_p: topP,
+        repeat_penalty: repetitionPenalty,
       },
     }
 

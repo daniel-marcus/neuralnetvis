@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { Lfm2Backend } from "./lfm2"
-import { loadLfm2Codec, StreamDecoder, type TokenCodec } from "./lfm2-codec"
-import { ANSWER_START, renderMessage, renderSystem } from "./lfm2-template"
+import { BrowserBackend } from "./browser"
+import { loadCodec, StreamDecoder, type TokenCodec } from "./codec"
+import { ANSWER_START, lfm2Format, renderMessage, renderSystem } from "./lfm2-template"
 import { parseToolCalls } from "./lfm2-tool-calls"
 import reference from "../__fixtures__/lfm2-reference.json"
 import type { ChatRequest, ChatResult, Message, ToolDef } from "../types"
@@ -9,7 +9,7 @@ import type { TokenModel } from "./tfjs"
 
 let codec: TokenCodec
 beforeAll(async () => {
-  codec = await loadLfm2Codec()
+  codec = await loadCodec(fetch("/models/lfm2.5-350m/tokenizer.json"))
 })
 
 // messages in the format of Hugging Face's chat templates
@@ -41,10 +41,15 @@ function createBackend(answers: string[], contextLength = 2048) {
     },
     countCached: (tokens) => (cached.every((t, i) => t === tokens[i]) ? cached.length : 0),
   }
-  return { backend: new Lfm2Backend(model, codec, { name: "LFM2.5", contextLength }), prompts }
+  const options = { name: "LFM2.5", format: lfm2Format, contextLength }
+  return { backend: new BrowserBackend(model, codec, options), prompts }
 }
 
-async function chat(backend: Lfm2Backend, request: ChatRequest, onText?: (text: string) => void) {
+async function chat(
+  backend: BrowserBackend,
+  request: ChatRequest,
+  onText?: (text: string) => void,
+) {
   const texts: string[] = []
   const types: string[] = [] // of the chunks, without repetitions
   let result: ChatResult | undefined
@@ -61,7 +66,7 @@ async function chat(backend: Lfm2Backend, request: ChatRequest, onText?: (text: 
 
 const hi: Message = { role: "user", content: "Hi" }
 
-describe("Lfm2Backend", () => {
+describe("BrowserBackend (LFM2.5)", () => {
   it.each(reference.templates.map((t, i) => [i, t] as const))(
     "encodes the prompt as the Hugging Face chat template (%i)",
     async (_, { messages, tools, tokens }) => {
@@ -117,7 +122,8 @@ describe("Lfm2Backend", () => {
       },
       countCached: () => 0,
     }
-    const backend = new Lfm2Backend(model, codec, { name: "", contextLength: 100 })
+    const options = { name: "", format: lfm2Format, contextLength: 100 }
+    const backend = new BrowserBackend(model, codec, options)
     const { message } = await chat(backend, { messages: [hi] })
     expect(message.content).toBe("Hello")
     await chat(backend, { messages: [hi, message, hi] })

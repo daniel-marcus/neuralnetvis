@@ -3,7 +3,7 @@ import { files } from "@/agent/files"
 import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { formatBytes } from "@/utils/helpers"
-import { BROWSER_MODEL } from "@/store/chat"
+import { BROWSER_MODELS, getBrowserModel, getChatOptions } from "@/store/chat"
 import { isToolActive } from "./active-tools"
 import { DownloadAllLink, DownloadLink } from "./download-link"
 import { selectModel } from "./session"
@@ -27,15 +27,15 @@ interface Command {
 const SETTINGS = {
   temperature: { key: "temperature", min: 0, max: 2, hint: "0: always the most likely token" },
   top_p: { key: "topP", min: 0.01, max: 1, hint: "only used with a temperature > 0" },
+  repetition_penalty: { key: "repetitionPenalty", min: 1, max: 2, hint: "1: off" },
   max_tokens: { key: "maxTokens", min: 1, max: 8192, hint: "per answer" },
 } as const
-const DEFAULT_MAX_TOKENS = 512 // as in Lfm2Backend, no limit for Ollama
 
 const commands: Record<string, Command> = {
   "/model": {
     usage: "/model [name]",
     description: "list the models, incl. those of a local Ollama server, or switch to one",
-    getArgs: () => [BROWSER_MODEL.name, ...getChat().ollamaModels],
+    getArgs: () => [...BROWSER_MODELS.map((m) => m.name), ...getChat().ollamaModels],
     run: (arg) => void (arg ? switchModel(arg) : printModels()),
   },
   "/system": {
@@ -95,12 +95,15 @@ const commands: Record<string, Command> = {
     run: (arg) => {
       const { options, modelName, update, print } = getChat()
       if (!arg) {
-        const maxTokens = modelName === BROWSER_MODEL.name ? DEFAULT_MAX_TOKENS : "none"
-        const values = { maxTokens, ...options }
+        const values = {
+          maxTokens: "none",
+          repetitionPenalty: getBrowserModel(modelName) ? 1 : "auto", // Ollama: depends on the model
+          ...getChatOptions({ modelName, options }),
+        }
         return print(
           ...Object.entries(SETTINGS).map(([name, { key, hint }]) => (
             <>
-              <span className="text-white">{name.padEnd(13)}</span>
+              <span className="text-white">{name.padEnd(20)}</span>
               {String(values[key]).padEnd(6)}
               <Hint>{hint}</Hint>
             </>
@@ -199,7 +202,10 @@ function printFile(path: string) {
 
 async function printModels() {
   const { modelName, print } = getChat()
-  const models = [{ name: BROWSER_MODEL.name, note: "in your browser" }]
+  const models = BROWSER_MODELS.map(({ name, downloadSize }) => ({
+    name,
+    note: `in your browser (${downloadSize})`,
+  }))
   let error: string | undefined
   try {
     models.push(...(await fetchOllamaModels()))
@@ -221,9 +227,8 @@ async function printModels() {
 
 async function switchModel(arg: string) {
   const { print } = getChat()
-  let name: string | undefined
-  if (arg.toLowerCase() === BROWSER_MODEL.name.toLowerCase()) name = BROWSER_MODEL.name
-  else {
+  let name = getBrowserModel(arg)?.name
+  if (!name) {
     try {
       const names = (await fetchOllamaModels()).map((m) => m.name)
       name = names.find((n) => n === arg || n === `${arg}:latest`)

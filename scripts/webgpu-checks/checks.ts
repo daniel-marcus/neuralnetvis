@@ -2,6 +2,7 @@ import * as tf from "@tensorflow/tfjs"
 import { GROUP_SIZE, unpackWeight, type QuantizedWeight } from "@/model/packed/format"
 import { isPacked, makePackedTensor, packedStats } from "@/model/packed/packed"
 import { ReversibleEmbedding } from "@/model/layers/reversible-embedding"
+import type { CachedKeysValues } from "@/model/layers/multi-head-attention"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
 
 // Packed 4-bit weights on real WebGPU (the Node tests have no WebGPU): the programs against float64 references,
@@ -146,6 +147,11 @@ export async function runChecks(log: Log): Promise<Result> {
     [1024, 4608],
     [4608, 1024],
     [1024, 65536],
+    // LFM3-1.7B
+    [2048, 7680],
+    [7680, 2048],
+    [2048, 16], // gate per attention head
+    [2048, 128000],
   ]) {
     const isLogits = n > 16384 // embeddings [vocab, hidden] as logits: x · E^T
     const weight = randomWeight(n, k, !isLogits)
@@ -267,6 +273,40 @@ export async function runChecks(log: Log): Promise<Result> {
   }
   await check("1 token (KV cache)", attend(att), attend(attRef), { noFallbacks: true })
 
+  // --- with the options of LFM3: gate per head, partial RoPE, sliding window (shorter than the 7 tokens)
+  const lfm3Args = { ...args, useHeadGate: true, ropePartialFactor: 0.5, slidingWindow: 4 }
+  const att3 = RotaryGroupQueryAttention.constructorFunc(lfm3Args) as tf.layers.Layer
+  const att3Ref = RotaryGroupQueryAttention.constructorFunc(lfm3Args) as tf.layers.Layer
+  const xa7 = tf.randomNormal([1, 7, dim])
+  for (const layer of [att3, att3Ref]) {
+    tf.tidy(
+      () => void layer.apply(tf.input({ shape: [7, dim] }), { useCausalMask: true }), // builds the weights
+    )
+  }
+  const g = makePair(nq, dim, true)
+  att3.setWeights([q.packed, k.packed, v.packed, o.packed, ...norms, g.packed])
+  att3Ref.setWeights([q.f32, k.f32, v.f32, o.f32, ...norms, g.f32])
+  log("[RotaryGroupQueryAttention with the options of LFM3]")
+  await check("7 tokens", apply(att3, xa7), apply(att3Ref, xa7), { noFallbacks: true })
+  // prompt of 5 tokens, then one by one: the cache is cut to the window
+  const attendStepwise = (layer: tf.layers.Layer) => () => {
+    const { attendWithCache } = layer as unknown as {
+      attendWithCache: (
+        x: tf.Tensor,
+        cached?: CachedKeysValues,
+      ) => CachedKeysValues & {
+        output: tf.Tensor
+      }
+    }
+    const first = attendWithCache.call(layer, xa7.slice([0, 0], [1, 5]))
+    const second = attendWithCache.call(layer, xa7.slice([0, 5], [1, 1]), first)
+    const third = attendWithCache.call(layer, xa7.slice([0, 6], [1, 1]), second)
+    return tf.concat([first.output, second.output, third.output], 1)
+  }
+  await check("5 + 1 + 1 tokens (KV cache)", attendStepwise(att3), apply(att3Ref, xa7), {
+    noFallbacks: true,
+  })
+
   // --- moving to the CPU backend and back (e.g. a backend switch for training)
   log("[backends]")
   await tf.setBackend("cpu")
@@ -298,9 +338,11 @@ export async function runChecks(log: Log): Promise<Result> {
     v.f32,
     o.packed,
     o.f32,
+    g.packed,
+    g.f32,
   ])
-  tf.dispose([x1, x7, x128, bias, ids, h1, h3, xa, xa1, xCpu, ...norms])
-  for (const layer of [dense, denseRef, denseB, denseBRef, emb, embRef, att, attRef])
+  tf.dispose([x1, x7, x128, bias, ids, h1, h3, xa, xa1, xa7, xCpu, ...norms])
+  for (const layer of [dense, denseRef, denseB, denseBRef, emb, embRef, att, attRef, att3, att3Ref])
     layer.dispose()
   const memAfter = tf.memory()
   const leaked = memAfter.numTensors - memBefore.numTensors

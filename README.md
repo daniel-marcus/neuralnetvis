@@ -51,6 +51,7 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 [/terminal](https://neuralnetvis.app/terminal) is a minimal shell to explore the projects (`help` lists the commands). From there, `chat` opens [/chat](https://neuralnetvis.app/chat), a playground for a small LLM agent:
 
 - Chat with LFM2.5-350M, which runs locally in your browser (requires WebGPU and about 0.8 GB of GPU memory, downloads 222 MB of 4-bit weights once)
+- Or with [LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B), a larger model that thinks before it answers, also in your browser (`/model LFM3-1.7B`, about 1.6 GB of GPU memory, downloads 991 MB once: [4-bit weights](https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit) and tokenizer)
 - Or with any model of a local [Ollama](https://ollama.com) server: `/model` lists them, `/model <name>` switches
 - The model can call tools: a calculator, the current time, the weather, Wikipedia, Python and files (`/tools`)
 - The weather comes from [Open-Meteo](https://open-meteo.com) and facts from [Wikipedia](https://en.wikipedia.org): the city or the search query of a call is sent to them. `/tools <name>` switches a tool off
@@ -59,7 +60,7 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 - Change the system prompt (`/system`) and the sampling (`/set`)
 - Expand the trace below each answer to see the exact prompts with special tokens, the raw outputs, tool calls and timings
 
-LFM2.5-350M is a very small model: expect wrong answers, and tools that are skipped or called with wrong arguments. Its chat context is limited to 2,048 tokens.
+LFM2.5-350M is a very small model: expect wrong answers, and tools that are skipped or called with wrong arguments. Its chat context is limited to 2,048 tokens, that of LFM3-1.7B to 4,096.
 
 Ollama is expected at `http://localhost:11434`, with a context of up to 8,192 tokens. By default, it only allows pages from `localhost`. To use it from another origin, start it with e.g. `OLLAMA_ORIGINS=https://neuralnetvis.app ollama serve`. The traces don't contain the exact prompts then.
 

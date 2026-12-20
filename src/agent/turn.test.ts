@@ -92,6 +92,7 @@ describe("splitPrompt", () => {
   it("separates the known context from the new part", () => {
     expect(splitPrompt("abcdefg", previous)).toEqual({ known: "abcde", added: "fg" })
     expect(splitPrompt("xabcdefg", previous)).toEqual({ known: "", added: "xabcdefg" })
+    expect(splitPrompt("abcxyz", previous)).toEqual({ known: "abc", added: "xyz" })
     expect(splitPrompt("abc")).toEqual({ known: "", added: "abc" })
   })
 })

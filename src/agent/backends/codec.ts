@@ -3,15 +3,11 @@ export interface TokenCodec {
   decode: (tokens: number[]) => string // incl. special tokens
 }
 
-// tokenizer.json as it is, see Lfm2ChatTokenizer for the text area
-export async function loadLfm2Codec(
-  path = "/models/lfm2.5-350m/tokenizer.json",
-): Promise<TokenCodec> {
-  const [{ Tokenizer }, tokenizerJson] = await Promise.all([
-    import("@huggingface/tokenizers"),
-    fetch(path).then((res) => res.json()),
-  ])
-  const tokenizer = new Tokenizer(tokenizerJson, {})
+// response: tokenizer.json as it is, see Lfm2ChatTokenizer for the text area
+export async function loadCodec(response: Response | Promise<Response>): Promise<TokenCodec> {
+  const [{ Tokenizer }, res] = await Promise.all([import("@huggingface/tokenizers"), response])
+  if (!res.ok) throw new Error(`can't load the tokenizer (status ${res.status})`)
+  const tokenizer = new Tokenizer(await res.json(), {})
   const options = { clean_up_tokenization_spaces: false, skip_special_tokens: false }
   return {
     encode: (text) => tokenizer.encode(text, { add_special_tokens: false }).ids,

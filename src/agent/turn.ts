@@ -88,9 +88,11 @@ export function getTurnStats({ steps }: Turn) {
   }
 }
 
-// splits the prompt into what was already in the context after the previous step and what is new
+// splits the prompt into what was already in the context after the previous step and what is new or has changed
+// (e.g. without the thinking of the previous turn)
 export function splitPrompt(prompt: string, previous?: ChatResult) {
   const known = previous?.raw ? previous.raw.prompt + previous.raw.output : ""
-  const start = known && prompt.startsWith(known) ? known.length : 0
+  let start = 0
+  while (start < known.length && known[start] === prompt[start]) start++
   return { known: prompt.slice(0, start), added: prompt.slice(start) }
 }

@@ -4,14 +4,16 @@ import { freeAllUnusedGpuBuffers, freeUnusedGpuBuffers } from "@/model/free-gpu-
 import { IncrementalActivations } from "@/model/incremental-activations"
 import type { ChatOptions } from "../types"
 
-// The model computes the probabilities of the whole vocabulary at every new position (LFM2.5: 65536 floats),
-// although only the last one is needed: long prompts in chunks
+// long prompts in chunks: less memory, and the page can render in between
 const PREFILL_CHUNK = 128
 
 const MAX_UNUSED_BYTES = 512e6 // GPU buffers that tfjs keeps for new tensors
 
 export interface GenerateOptions extends ChatOptions {
   signal?: AbortSignal
+  // a later prompt may start with this one, but not with its answer: keeps the KV cache of the prompt (only of the
+  // last one with this option)
+  keepPrompt?: boolean
 }
 
 // a model that continues a token sequence, the caller decides when to stop (e.g. at the end of the message)
@@ -22,41 +24,44 @@ export interface TokenModel {
 
 /**
  * Generates tokens with a tfjs model (decoder-only transformer) without a scene. The KV cache is kept between
- * the calls: if the tokens continue the previous ones, only the new ones are computed.
+ * the calls: if the tokens continue the previous ones (or a kept prompt), only the new ones are computed.
  */
 export class TfjsTokenModel implements TokenModel {
   private decoder: IncrementalActivations
-  private cached: number[] = []
+  private output: tf.SymbolicTensor
+  private hasLogits: boolean
 
   constructor(private model: tf.LayersModel) {
-    this.decoder = new IncrementalActivations(model, model.outputs)
+    const logits = getLogits(model)
+    this.hasLogits = !!logits
+    this.output = logits ?? model.outputs[0]
+    this.decoder = new IncrementalActivations(model, [this.output], { isLastOnly: true })
   }
 
   async *generate(
     prompt: number[],
-    { maxTokens = 512, signal, ...sampling }: GenerateOptions = {},
+    { maxTokens = 512, signal, keepPrompt, ...sampling }: GenerateOptions = {},
   ): AsyncGenerator<number, void> {
     const tokens = [...prompt]
+    const seen = new Set(prompt)
     for (let i = 0; i < maxTokens; i++) {
       if (signal?.aborted) return
-      const probs = await this.predict(tokens, signal)
-      if (!probs || signal?.aborted) return
-      const token = pickToken(probs, sampling)
+      const logits = await this.predict(tokens, signal)
+      if (!logits || signal?.aborted) return
+      if (i === 0 && keepPrompt) this.decoder.setCheckpoint()
+      const token = pickToken(logits, seen, sampling)
       tokens.push(token)
+      seen.add(token)
       yield token
     }
   }
 
   countCached(tokens: number[]) {
-    const { cached } = this
-    const isContinued =
-      cached.length <= tokens.length && cached.every((token, i) => token === tokens[i])
-    return isContinued ? cached.length : 0
+    return this.decoder.countCached(tokens)
   }
 
   reset() {
     this.decoder.reset()
-    this.cached = []
   }
 
   // also disposes the model and frees its GPU memory
@@ -66,18 +71,20 @@ export class TfjsTokenModel implements TokenModel {
     freeAllUnusedGpuBuffers()
   }
 
-  // probabilities of the next token
+  // logits of the next token
   private async predict(tokens: number[], signal?: AbortSignal) {
     let end = this.countCached(tokens)
     for (;;) {
       end = Math.min(end + PREFILL_CHUNK, tokens.length)
-      this.cached = tokens.slice(0, end)
-      const probs = this.decoder.update(this.cached, this.model.outputs)?.[0]
-      if (!probs) throw new Error("Model is disposed")
+      const output = this.decoder.update(tokens.slice(0, end), [this.output])?.[0]
+      if (!output) throw new Error("Model is disposed")
       try {
-        if (end === tokens.length) return (await probs.data()) as Float32Array
+        if (end === tokens.length) {
+          const values = (await output.data()) as Float32Array
+          return this.hasLogits ? values : values.map(Math.log)
+        }
       } finally {
-        probs.dispose()
+        output.dispose()
         freeUnusedGpuBuffers(MAX_UNUSED_BYTES)
       }
       await new Promise((resolve) => setTimeout(resolve, 0)) // rendering, input
@@ -86,8 +93,32 @@ export class TfjsTokenModel implements TokenModel {
   }
 }
 
-function pickToken(probs: Float32Array, { temperature = 0, topP }: ChatOptions) {
-  return temperature > 0 ? sampleNextToken(probs, { temperature, topP }) : argMax(probs)
+// before the softmax layer at the end of the model
+function getLogits(model: tf.LayersModel) {
+  const [output] = model.outputs
+  const { activation } = output.sourceLayer.getConfig()
+  const isSoftmax = output.sourceLayer.getClassName() === "Activation" && activation === "softmax"
+  return isSoftmax ? output.inputs[0] : undefined
+}
+
+// changes the logits. seen: all tokens of the text so far
+export function pickToken(
+  logits: Float32Array,
+  seen: Iterable<number>,
+  { temperature = 0, topP, repetitionPenalty = 1 }: ChatOptions,
+) {
+  if (repetitionPenalty !== 1) {
+    // as in Hugging Face transformers (Keskar et al. 2019)
+    for (const token of seen) {
+      logits[token] *= logits[token] < 0 ? repetitionPenalty : 1 / repetitionPenalty
+    }
+  }
+  const best = argMax(logits)
+  if (temperature <= 0) return best
+  // relative to the best token, not normalized
+  const max = logits[best]
+  const probs = logits.map((logit) => Math.exp((logit - max) / temperature))
+  return sampleNextToken(probs, { temperature: 1, topP })
 }
 
 function argMax(values: Float32Array) {

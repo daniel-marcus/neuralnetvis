@@ -8,7 +8,7 @@ import { getActiveTools } from "./active-tools"
 import { completeCommand, Hint, runCommand } from "./commands"
 import { closeSession, loadModel, openSession, sendMessage, stop } from "./session"
 import { TurnView } from "./turn-view"
-import { BROWSER_MODEL, type ChatItem } from "@/store/chat"
+import { getBrowserModel, getChatOptions, type ChatItem } from "@/store/chat"
 import type { ChatResult } from "@/agent/types"
 
 const getChat = () => useGlobalStore.getState().chat
@@ -35,7 +35,7 @@ export function ChatView() {
     <Screen scrollRef={scrollRef} inputRef={inputRef} onScroll={onScroll}>
       <div>
         Chat with {modelName},{" "}
-        {modelName === BROWSER_MODEL.name ? "right in your browser" : "served by Ollama"}
+        {getBrowserModel(modelName) ? "right in your browser" : "served by Ollama"}
       </div>
       <Hint>type a message, or /help to see available commands</Hint>
       {withPreviousResults(items).map(({ item, previous }) =>
@@ -141,11 +141,15 @@ function ModelStatus() {
     )
   }
   if (model.status === "confirm") {
+    const browserModel = getBrowserModel(modelName)
     return (
       <div>
         Load {modelName}?{" "}
-        {modelName === BROWSER_MODEL.name && (
-          <Hint>{BROWSER_MODEL.downloadSize} download (once), ~0.8 GB of GPU memory </Hint>
+        {browserModel && (
+          <Hint>
+            {browserModel.downloadSize} download (once), ~{browserModel.gpuMemory} of GPU
+            memory{" "}
+          </Hint>
         )}
         [Y/n]
       </div>
@@ -188,7 +192,7 @@ function StatusLine() {
   const contextTokens = useGlobalStore((s) => s.chat.contextTokens)
   const toolSwitches = useGlobalStore((s) => s.chat.toolSwitches)
   const systemPrompt = useGlobalStore((s) => s.chat.systemPrompt)
-  const temperature = useGlobalStore((s) => s.chat.options.temperature)
+  const temperature = useGlobalStore((s) => getChatOptions(s.chat).temperature)
   const numTools = getActiveTools(modelName, toolSwitches).length
   const parts = [
     modelName,

@@ -274,7 +274,7 @@ function RawPrompt({ prompt, previous }: { prompt: string; previous?: ChatResult
   )
 }
 
-const SPECIAL_TOKEN = /(<\|[a-z_]+\|>)/
+const SPECIAL_TOKEN = /(<\|[a-z_]+\|>|<\/?(?:think|tool_call)>)/
 
 const RawText = ({ text }: { text: string }) =>
   text.split(SPECIAL_TOKEN).map((part, i) =>

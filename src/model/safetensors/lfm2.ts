@@ -11,10 +11,12 @@ import type { SafeTensors, SafetensorsMapper } from "."
 // By the names of the layers (block_{i}_{part}), not by their order:
 // - torch Linear weights [out, in] -> Dense kernels [in, out]: transposed
 // - conv.in_proj [3 * hidden, in] = B, C, x stacked -> 3 Dense layers (conv_b, conv_c, conv_x)
-// - conv.conv [hidden, 1, kernelSize] -> DepthwiseConv1D kernel [kernelSize, hidden, 1]
+// - conv.conv [hidden, 1, kernelSize] (MLX: [hidden, kernelSize, 1]) -> DepthwiseConv1D kernel [kernelSize, hidden, 1]
 // - q/k/v_proj [heads * headDim, in] -> [in, heads, headDim], out_proj [out, heads * headDim] -> [heads, headDim,
 //   out]: transposed (RotaryGroupQueryAttention)
 // - model.embedding_norm is the final norm (after the last block, despite its name)
+// LFM3 (e.g. https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit, model.json: scripts/lfm-model-json.mts): the same
+// with a gate per attention head, norms after the operator and the MLP, and some other names (LFM3_NAMES)
 // 4-bit checkpoints (MLX): the Linear weights and the embeddings as they are in the file ({name}.weight, .scales and
 // .biases), the transposes above are then part of the weight (QuantizedWeight.transposed)
 export const mapLfm2: SafetensorsMapper = {
@@ -41,6 +43,9 @@ const BLOCK_WEIGHTS: Record<string, [string, Conversion]> = {
   "attention/attention_output/kernel": ["self_attn.out_proj.weight", "transpose"],
   "attention/query_norm/scale": ["self_attn.q_layernorm.weight", "none"],
   "attention/key_norm/scale": ["self_attn.k_layernorm.weight", "none"],
+  "attention/gate/kernel": ["self_attn.gate_proj.weight", "transpose"], // LFM3
+  "post_operator_norm/scale": ["post_operator_norm.weight", "none"], // LFM3
+  "post_ffn_norm/scale": ["post_ffn_norm.weight", "none"], // LFM3
   "ffn_norm/scale": ["ffn_norm.weight", "none"],
   "ffn_gate/kernel": ["feed_forward.w1.weight", "transpose"],
   "ffn_up/kernel": ["feed_forward.w3.weight", "transpose"],
@@ -51,6 +56,18 @@ const OTHER_WEIGHTS: Record<string, string> = {
   "token_embedding/embeddings": "embed_tokens.weight", // [vocab, hidden] as in Keras
   "final_norm/scale": "embedding_norm.weight",
 }
+
+// LFM2 -> LFM3
+const LFM3_NAMES: Record<string, string> = {
+  "self_attn.out_proj": "self_attn.o_proj",
+  "self_attn.q_layernorm": "self_attn.q_norm",
+  "self_attn.k_layernorm": "self_attn.k_norm",
+}
+const toLfm3Name = (name: string) =>
+  name.replace(/self_attn\.\w+/, (part) => LFM3_NAMES[part] ?? part)
+
+// Hugging Face, MLX checkpoints of LFM3, base model only
+const PREFIXES = ["model.", "language_model.model.", ""]
 
 type Conversion = "none" | "transpose" | "inProjB" | "inProjC" | "inProjX"
 const IN_PROJ_PARTS: Conversion[] = ["inProjB", "inProjC", "inProjX"]
@@ -65,7 +82,7 @@ function getWeight(tensors: SafeTensors, specName: string) {
   return transposeRows(data, cols, IN_PROJ_PARTS.indexOf(conversion) * part3, part3)
 }
 
-// tensor name (without "model.") and conversion
+// tensor name (LFM2, without prefix) and conversion
 function findTensor(specName: string): [string, Conversion] {
   const other = OTHER_WEIGHTS[specName]
   if (other) return [other, "none"]
@@ -98,9 +115,11 @@ function getQuantizedWeight(tensors: SafeTensors, specName: string): QuantizedWe
 }
 
 function getTensor(tensors: SafeTensors, name: string) {
-  const tensor = tensors[`model.${name}`] ?? tensors[name] // without prefix: base model only
-  if (!tensor) throw new Error(`Missing tensor model.${name}`)
-  return tensor
+  for (const prefix of PREFIXES) {
+    const tensor = tensors[prefix + name] ?? tensors[prefix + toLfm3Name(name)]
+    if (tensor) return tensor
+  }
+  throw new Error(`Missing tensor model.${name}`)
 }
 
 // rows start .. start + numRows of data [rows, cols], transposed: [cols, numRows]
