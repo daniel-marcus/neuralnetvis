@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { getPackedBytes, packWeight, unpackWeight, type QuantizedWeight } from "./format"
+import {
+  fromBfloat16Bits,
+  getPackedBytes,
+  packWeight,
+  toBfloat16Bits,
+  unpackWeight,
+  type QuantizedWeight,
+} from "./format"
 import { assertFitsGpu, canGatherRows, canMatMul, type PackedInfo } from "./packed"
 import lfm2 from "../../../public/models/lfm2.5-350m/model.json"
 import lfm3 from "../../../public/models/lfm3-1.7b/model.json"
@@ -46,7 +53,7 @@ describe("assertFitsGpu", () => {
   const webGpuDefault = getLimits(128 * 1024 ** 2)
 
   it("should reject LFM3 with WebGPU's default limit, but not LFM2.5", () => {
-    expect(() => assertFitsGpu(getShapes(lfm3), webGpuDefault)).toThrow("164 MB, the limit is 134")
+    expect(() => assertFitsGpu(getShapes(lfm3), webGpuDefault)).toThrow("147 MB, the limit is 134")
     expect(() => assertFitsGpu(getShapes(lfm3), getLimits(2e9))).not.toThrow()
     expect(() => assertFitsGpu(getShapes(lfm2), webGpuDefault)).not.toThrow()
   })
@@ -91,11 +98,30 @@ describe("4-bit format", () => {
     expect(Array.from(values.slice(0, 6))).toEqual([0, 20, 1, 23, 2, 26])
   })
 
-  it("should pack words, then scale and bias of each group", () => {
-    const packed = packWeight(weight)
-    expect(packed).toHaveLength(32 + 8)
+  it("should pack words, then scale and bias of each group (bfloat16), up to a multiple of 4", () => {
+    const packed = new Uint32Array(packWeight(weight).buffer)
+    expect(packed).toHaveLength(32 + 4)
     expect(packed[31]).toBe(0x76543210)
-    expect(Array.from(new Float32Array(packed.buffer, 4 * 32))).toEqual([1, 0, 2, 10, 3, 20, 4, 30])
+    const pairs = Array.from(packed.slice(32), (w) => [w & 0xffff, w >>> 16].map(fromBfloat16Bits))
+    expect(pairs).toEqual([
+      [1, 0],
+      [2, 10],
+      [3, 20],
+      [4, 30],
+    ])
+    const odd = { ...weight, rows: 3, words: new Uint32Array(48), scales: new Float32Array(6) }
+    expect(packWeight({ ...odd, biases: odd.scales })).toHaveLength(48 + 6 + 2) // zeros
+  })
+
+  it("should keep bfloat16 values exactly, round others to the nearest one", () => {
+    for (const value of [1, -0.0078125, 0.01171875, 2 ** -15, -65280, 2 ** 120]) {
+      expect(fromBfloat16Bits(toBfloat16Bits(value))).toBe(value)
+    }
+    expect(fromBfloat16Bits(toBfloat16Bits(1 + 2 ** -9))).toBe(1) // halfway: to the even one
+    expect(fromBfloat16Bits(toBfloat16Bits(1 + 3 * 2 ** -9))).toBe(1 + 2 ** -7)
+    expect(fromBfloat16Bits(toBfloat16Bits(0.1))).toBeCloseTo(0.1, 3)
+    const rounded = unpackWeight({ ...weight, scales: Float32Array.of(0.1, 1, 1, 1) })
+    expect(rounded[1]).toBe(fromBfloat16Bits(toBfloat16Bits(0.1)))
   })
 
   it("should reject unexpected sizes", () => {

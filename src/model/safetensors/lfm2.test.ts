@@ -83,6 +83,10 @@ const transpose = (data: number[], rows: number) => {
   )
 }
 
+// scales and biases of 4-bit weights: exact in bfloat16 (as in MLX checkpoints, packed so), a pair for each group
+const getScale = (group: number) => 2 ** -(group % 16)
+const getBias = (group: number) => -Math.floor(group / 16)
+
 describe("transposeRows", () => {
   it("should transpose a range of rows", () => {
     const data = new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]) // [4, 2]
@@ -155,11 +159,11 @@ describe("mapLfm2 with 4-bit weights", () => {
     },
     [`${name}.scales`]: {
       shape: [rows, groups],
-      data: Array.from({ length: rows * groups }, (_, i) => 1 + i / 1024),
+      data: Array.from({ length: rows * groups }, (_, i) => getScale(i)),
     },
     [`${name}.biases`]: {
       shape: [rows, groups],
-      data: Array.from({ length: rows * groups }, (_, i) => -i),
+      data: Array.from({ length: rows * groups }, (_, i) => getBias(i)),
     },
   })
   const conv = Array.from({ length: hidden * kernelSize }, (_, i) => i)
@@ -193,7 +197,7 @@ describe("mapLfm2 with 4-bit weights", () => {
       const getExpected = (col: number) => {
         const value = (words[(row * hidden + col) / 8] >>> 0) & 15
         const group = row * groups + col / 64
-        return Math.fround(value * (1 + group / 1024) - group)
+        return Math.fround(value * getScale(group) + getBias(group))
       }
       expect(values[1]).toBe(getExpected(0)) // [cols, rows]
       expect(values[64 * hidden + 1]).toBe(getExpected(64))

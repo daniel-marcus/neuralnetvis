@@ -4,6 +4,7 @@ import { skipIdentityTransposes } from "@/model/skip-identity-transposes"
 import { registerPackedKernels } from "@/model/packed/packed"
 import { runChecks, measureSpeed } from "./checks"
 import { runSceneChecks } from "./scene-checks"
+import { measureMatVec, sweepMatVec } from "./matvec-speed"
 
 // page for checks.ts: buttons, or window.webgpuChecks.run() (run.mts)
 
@@ -30,6 +31,14 @@ async function run(parts = ["checks", "scene", "speed"]) {
   if (parts.includes("speed")) {
     log("[speed: matrix products of LFM2.5-350M]")
     await measureSpeed(log)
+  }
+  if (parts.includes("speed") || parts.includes("matvec")) {
+    log("[speed: 4-bit matrix-vector products of LFM3-1.7B, 1 token]")
+    await measureMatVec(log)
+  }
+  if (parts.includes("matvec-sweep")) {
+    log("[speed: variants of the 4-bit matrix-vector program, LFM3-1.7B]")
+    await sweepMatVec(log)
   }
   const results = []
   if (parts.includes("checks")) results.push(await runChecks(log))

@@ -28,7 +28,7 @@ async function main() {
     page.on("console", (msg) => console.log(msg.text()))
     page.on("pageerror", (e) => console.error(e))
     await page.goto(url)
-    const parts = process.argv.slice(2) // "checks", "scene" and/or "speed", default: all
+    const parts = process.argv.slice(2) // "checks", "scene", "speed" (incl. matvec) and/or "matvec", default: all
     const { failed } = await page.evaluate(
       (p) => (window as unknown as ChecksWindow).webgpuChecks.run(p.length ? p : undefined),
       parts,
