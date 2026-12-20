@@ -4,10 +4,15 @@ import { isPacked, makePackedTensor, packedStats } from "@/model/packed/packed"
 import { ReversibleEmbedding } from "@/model/layers/reversible-embedding"
 import type { CachedKeysValues } from "@/model/layers/multi-head-attention"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
+import { WebGPUBackend } from "@tensorflow/tfjs-backend-webgpu"
+import { canFuseRmsNorm, canFuseRope, fusedRope } from "@/model/layers/fused"
+import { rmsNormalize, rmsNormalizeOps } from "@/model/layers/rms-normalization"
+import { applyRopeOps } from "@/model/layers/rotary-group-query-attention"
 
 // Packed 4-bit weights on real WebGPU (the Node tests have no WebGPU): the programs against float64 references,
 // unchanged layers (tfjs Dense, ReversibleEmbedding, RotaryGroupQueryAttention) with packed vs float32 weights,
-// fast paths (no fallbacks for one token), reads, gradients, moving to the CPU backend, leaks; speed per token
+// fast paths (no fallbacks for one token), reads, gradients, moving to the CPU backend, leaks, the fused RMSNorm
+// and RoPE programs (also: a single program each); speed per token
 
 export type Log = (line: string) => void
 
@@ -20,7 +25,7 @@ interface Result {
 // helpers
 
 // random 4-bit weight [rows, cols] (torch layout)
-function randomWeight(rows: number, cols: number, transposed: boolean): QuantizedWeight {
+export function randomWeight(rows: number, cols: number, transposed: boolean): QuantizedWeight {
   const numGroups = (rows * cols) / GROUP_SIZE
   const scales = Float32Array.from({ length: numGroups }, () => (Math.random() + 0.1) * 0.01)
   return {
@@ -66,7 +71,28 @@ const formatCounts = (counts: Record<string, number>) =>
     .map(([k, v]) => `${k} ${v}`)
     .join(", ") || "-"
 
-async function maxRelDiff(a: tf.Tensor, b: tf.Tensor | ArrayLike<number>) {
+// GPU programs of f: counts the calls of the backend's recordAndSubmit (internal) meanwhile, undefined if there is
+// none (other tfjs version)
+async function programsOf(f: () => tf.Tensor) {
+  const proto = WebGPUBackend.prototype as unknown as Record<string, unknown>
+  const original = proto.recordAndSubmit
+  if (typeof original !== "function") return undefined
+  let count = 0
+  proto.recordAndSubmit = function (this: WebGPUBackend, ...args: unknown[]) {
+    count++
+    return original.apply(this, args)
+  }
+  try {
+    const out = f()
+    await out.data()
+    out.dispose()
+  } finally {
+    proto.recordAndSubmit = original
+  }
+  return count
+}
+
+export async function maxRelDiff(a: tf.Tensor, b: tf.Tensor | ArrayLike<number>) {
   const x = await a.data()
   const y = b instanceof tf.Tensor ? await b.data() : b
   if (x.length !== y.length) return Infinity
@@ -323,6 +349,93 @@ export async function runChecks(log: Log): Promise<Result> {
     () => tf.matMul(xCpu, w.f32),
   )
   log(`  packed after moving back: ${isPacked(w.packed)}`)
+
+  // --- fused programs (src/model/layers/fused.ts) vs the tfjs ops: LFM3 (hidden 2048, qk-norm 128), LFM2.5 (1024),
+  // other sizes (not a multiple of the threads of a workgroup, fewer vec4s than threads), gradients
+  log("[fused RMSNorm and RoPE vs tfjs ops]")
+  const epsilon = 1e-5
+  for (const shape of [
+    [1, 1, 2048],
+    [1, 7, 2048],
+    [1, 300, 1024],
+    [1, 7, 16, 128],
+    [1, 1, 4, 128],
+    [2, 3, 1536],
+    [1, 5, 12],
+  ]) {
+    const x = tf.randomNormal(shape)
+    const scale = tf.randomNormal([shape.at(-1)!])
+    if (!canFuseRmsNorm(x, scale)) log(`  FAIL not fused: [${shape}]`)
+    await check(
+      `RMSNorm [${shape}]`,
+      () => rmsNormalize(x, scale, epsilon),
+      () => rmsNormalizeOps(x, scale, epsilon),
+    )
+    tf.dispose([x, scale])
+  }
+  {
+    const x = tf.randomNormal([1, 7, 2048])
+    const scale = tf.randomNormal([2048])
+    const weights = tf.randomNormal([1, 7, 2048])
+    const grads = (norm: typeof rmsNormalize) => () =>
+      tf.concat(
+        tf
+          .grads((a: tf.Tensor, s: tf.Tensor) => norm(a, s, epsilon).mul(weights).sum())([x, scale])
+          .map((t) => t.flatten()),
+      )
+    await check("RMSNorm gradients", grads(rmsNormalize), grads(rmsNormalizeOps), {
+      tolerance: 1e-4,
+    })
+    tf.dispose([x, scale, weights])
+  }
+  const numPositions = 64
+  const angles = tf.randomUniform([numPositions, 128], 0, 6)
+  const [cosTable, sinTable] = [angles.cos(), angles.sin()]
+  for (const [shape, offset] of [
+    [[1, 1, 16, 128], 37],
+    [[1, 1, 4, 128], 63],
+    [[1, 7, 16, 128], 0],
+    [[1, 7, 4, 128], 20],
+  ] as [number[], number][]) {
+    const x = tf.randomNormal(shape)
+    if (!canFuseRope(x, cosTable)) log(`  FAIL not fused: [${shape}]`)
+    const slice = (t: tf.Tensor) => t.slice([offset, 0], [shape[1], -1])
+    await check(
+      `RoPE [${shape}] at ${offset}`,
+      () => fusedRope(x, cosTable, sinTable, offset),
+      () => applyRopeOps(x, slice(cosTable), slice(sinTable)),
+    )
+    if (shape[1] === 7) {
+      const weights = tf.randomNormal(shape)
+      const gradOf = (f: (a: tf.Tensor) => tf.Tensor) => () =>
+        tf.grad((a: tf.Tensor) => f(a).mul(weights).sum())(x)
+      await check(
+        `RoPE gradient [${shape}]`,
+        gradOf((a) => fusedRope(a, cosTable, sinTable, offset)),
+        gradOf((a) => applyRopeOps(a, slice(cosTable), slice(sinTable))),
+      )
+      weights.dispose()
+    }
+    x.dispose()
+  }
+  // a single program each
+  {
+    const x = tf.randomNormal([1, 1, 16, 128])
+    const scale = tf.randomNormal([128])
+    const counts = [
+      await programsOf(() => rmsNormalize(x, scale, epsilon)),
+      await programsOf(() => fusedRope(x, cosTable, sinTable, 5)),
+      await programsOf(() => rmsNormalizeOps(x, scale, epsilon)),
+    ]
+    const isSingle = counts[0] === 1 && counts[1] === 1
+    if (isSingle) result.passed++
+    else result.failed.push("fused programs")
+    log(
+      `  ${isSingle ? "ok  " : "FAIL"} programs: RMSNorm ${counts[0]} (ops: ${counts[2]}), RoPE ${counts[1]}`,
+    )
+    tf.dispose([x, scale])
+  }
+  tf.dispose([angles, cosTable, sinTable])
 
   // --- cleanup
   tf.dispose([

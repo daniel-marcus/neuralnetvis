@@ -1,5 +1,6 @@
 import * as tf from "@tensorflow/tfjs"
 import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
+import { canFuseRmsNorm, fusedRmsNorm } from "./fused"
 import { getOneToOneInputNids } from "./get-input-nids"
 import type { LayerDef } from "./types"
 
@@ -56,8 +57,15 @@ class RMSNormalizationLayer extends tf.layers.Layer {
   }
 }
 
-// over the last axis, scale: [features] (also used for the qk-norm of RotaryGroupQueryAttention)
+// over the last axis, scale: [features] (also used for the qk-norm of RotaryGroupQueryAttention). WebGPU: a single
+// program (see fused.ts)
 export function rmsNormalize(x: tf.Tensor, scale: tf.Tensor, epsilon: number) {
+  return canFuseRmsNorm(x, scale)
+    ? fusedRmsNorm(x, scale, epsilon)
+    : rmsNormalizeOps(x, scale, epsilon)
+}
+
+export function rmsNormalizeOps(x: tf.Tensor, scale: tf.Tensor, epsilon: number) {
   return tf.tidy(() => x.mul(x.square().mean(-1, true).add(epsilon).rsqrt()).mul(scale))
 }
 

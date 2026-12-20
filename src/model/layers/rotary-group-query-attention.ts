@@ -4,6 +4,7 @@ import type { Initializer } from "@tensorflow/tfjs-layers/dist/initializers"
 import type { Kwargs } from "@tensorflow/tfjs-layers/dist/types"
 import { causalAdder, getAttentionInputRange, type CachedKeysValues } from "./multi-head-attention"
 import { getInitializer } from "./registry"
+import { canFuseRope, fusedRope, sliceTable } from "./fused"
 import { rmsNormalize } from "./rms-normalization"
 import type { LayerDef } from "./types"
 
@@ -157,8 +158,8 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
       q = rmsNormalize(q, this.norms.query.read(), epsilon)
       k = rmsNormalize(k, this.norms.key.read(), epsilon)
     }
-    const [cos, sin] = this.getRope(offset, numQueries)
-    ;[q, k] = [applyRope(q, cos, sin), applyRope(k, cos, sin)]
+    const { cos, sin } = this.getRope(offset + numQueries)
+    ;[q, k] = [applyRope(q, cos, sin, offset), applyRope(k, cos, sin, offset)]
 
     const [newKey, newValue] = [toHeadsFirst(k), toHeadsFirst(v)] // [B, nkv, T, H]
     const key = cached ? tf.concat([cached.key, newKey], 2) : newKey // [B, nkv, S, H]
@@ -190,12 +191,11 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
     return { output, key, value, numPositions: offset + numQueries }
   }
 
-  // cos and sin of the rotation angles for the positions offset .. offset + length - 1 [length, headDim]:
+  // cos and sin of the rotation angles for the positions 0 .. (at least) numPositions - 1 [positions, headDim]:
   // position * 1 / maxWavelength^(2i / headDim) for i < headDim / 2, repeated for the 2nd half of the features.
   // Partial RoPE: 0 for the last i (not rotated), the others are the same as for the full RoPE.
   // The table is kept: at first for the sequence length of the model, doubled for longer texts
-  private getRope(offset: number, length: number) {
-    const numPositions = offset + length
+  private getRope(numPositions: number) {
     if (!this.rope || this.rope.cos.shape[0] < numPositions) {
       if (this.rope) tf.dispose([this.rope.cos, this.rope.sin])
       const size = Math.max(numPositions, this.seqLen, 2 * (this.rope?.cos.shape[0] ?? 0))
@@ -219,7 +219,7 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
         sin: tf.keep(tf.tensor2d(sin, [size, this.headDim])),
       }
     }
-    return [this.rope.cos, this.rope.sin].map((t) => t.slice([offset, 0], [length, -1]))
+    return this.rope
   }
 
   override dispose() {
@@ -244,9 +244,19 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
   }
 }
 
-// rotates the pairs of features (i, i + headDim / 2) of x [B, T, N, H] by the angles of the positions (cos, sin:
-// [T, H]): x * cos + [-x2, x1] * sin, as keras_hub's RotaryEmbedding and Hugging Face's rotate_half
-function applyRope(x: tf.Tensor, cos: tf.Tensor, sin: tf.Tensor) {
+// rotates the pairs of features (i, i + headDim / 2) of x [B, T, N, H] by the angles of the positions offset ..
+// (cos, sin: the tables [positions, H] from position 0 on): x * cos + [-x2, x1] * sin, as keras_hub's RotaryEmbedding
+// and Hugging Face's rotate_half. WebGPU: a single program (see fused.ts)
+function applyRope(x: tf.Tensor, cos: tf.Tensor, sin: tf.Tensor, offset: number) {
+  if (canFuseRope(x, cos)) return fusedRope(x, cos, sin, offset)
+  const numTokens = x.shape[1]!
+  return tf.tidy(() =>
+    applyRopeOps(x, sliceTable(cos, offset, numTokens), sliceTable(sin, offset, numTokens)),
+  )
+}
+
+// cos, sin: [T, H] for the positions of x
+export function applyRopeOps(x: tf.Tensor, cos: tf.Tensor, sin: tf.Tensor) {
   return tf.tidy(() => {
     const [numPositions, headDim] = cos.shape
     const [x1, x2] = tf.split(x, 2, -1)
