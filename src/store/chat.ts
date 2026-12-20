@@ -6,7 +6,7 @@ import type { ChatOptions, Message } from "@/agent/types"
 // runs in the browser, any other model with Ollama (names with a tag: name:tag)
 export const BROWSER_MODEL = {
   name: "LFM2.5-350M",
-  downloadSize: "709 MB",
+  downloadSize: "222 MB",
   contextLength: 2048, // checked up to this length, see ml-notebooks/lfm2_tools.py
 }
 

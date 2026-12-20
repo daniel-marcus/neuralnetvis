@@ -1,0 +1,300 @@
+import type * as tf from "@tensorflow/tfjs"
+import type { WebGPUBackend, WebGPUProgram } from "@tensorflow/tfjs-backend-webgpu"
+import { webgpu_util } from "@tensorflow/tfjs-backend-webgpu"
+import { GROUP_SIZE, WEIGHTS_PER_WORD } from "./format"
+
+// WebGPU programs for packed 4-bit weights (storage: see format.ts), run with the public runWebGPUProgram of the
+// tfjs backend. The code uses tfjs' shader prelude: localIndex, workgroupId, numWorkgroups, uniforms, result,
+// main(index) for flat dispatch layouts
+
+export interface Storage {
+  dataId: tf.DataId
+  rows: number
+  cols: number
+  numWords: number
+}
+
+type Size3 = [number, number, number]
+type Uniforms = { type: string; data: number[] }[]
+
+const storageInfo = ({ dataId, numWords }: Storage): tf.TensorInfo => ({
+  dataId,
+  shape: [numWords],
+  dtype: "int32",
+})
+
+const int32Uniforms = (...values: number[]): Uniforms =>
+  values.map((value) => ({ type: "int32", data: [value] }))
+
+const allDims = (shape: number[]) => shape.map((_, i) => i)
+
+const WEIGHTS_PER_VEC4 = 4 * WEIGHTS_PER_WORD
+
+// 16 bytes of the storage at once: 32 weights, or scale and bias of 2 groups
+const ROW_SNIPPET = `
+  // scale and bias of the group with the j-th vec4 of weights in the row
+  fn getScaleBias(row : i32, j : i32) -> vec2<f32> {
+    let group = j / ${GROUP_SIZE / WEIGHTS_PER_VEC4};
+    let pair = bitcast<vec4<f32>>(W[uniforms.numRows * uniforms.rowVecs + (row * uniforms.rowGroups + group) / 2]);
+    return select(pair.xy, pair.zw, (group & 1) == 1);
+  }
+  // the 4-bit values 0, 2, 4, 6 and 1, 3, 5, 7 of a word (unorm: / 255)
+  fn getEven(word : u32) -> vec4<f32> { return unpack4x8unorm(word & 0x0f0f0f0fu) * 255.0; }
+  fn getOdd(word : u32) -> vec4<f32> { return unpack4x8unorm((word >> 4u) & 0x0f0f0f0fu) * 255.0; }
+`
+const ROW_UNIFORMS = "numRows : i32, rowVecs : i32, rowGroups : i32,"
+const getRowUniforms = ({ rows, cols }: Storage) => [
+  rows,
+  cols / WEIGHTS_PER_VEC4,
+  cols / GROUP_SIZE,
+]
+
+const THREADS_PER_ROW = 16
+const ROWS_PER_WORKGROUP = 16
+
+// one token: x [1, cols] · storage^T -> [rows]. Each weight is read once: several threads per output stride over
+// the row, then a tree reduction in workgroup memory
+class MatVecProgram implements WebGPUProgram {
+  variableNames = ["X", "W"]
+  variableComponents = [4, 4]
+  outputShape: number[]
+  shaderKey = "q4MatVec"
+  dispatchLayout: { x: number[] }
+  dispatch: Size3
+  workgroupSize: Size3 = [THREADS_PER_ROW * ROWS_PER_WORKGROUP, 1, 1]
+  uniforms = ROW_UNIFORMS
+
+  constructor(outputShape: number[], numRows: number) {
+    this.outputShape = outputShape // [..., numRows], leading dims 1
+    this.dispatchLayout = { x: allDims(outputShape) }
+    this.dispatch = [Math.ceil(numRows / ROWS_PER_WORKGROUP), 1, 1]
+  }
+
+  getUserCode() {
+    const [t, r] = [THREADS_PER_ROW, ROWS_PER_WORKGROUP]
+    return `
+      ${ROW_SNIPPET}
+      var<workgroup> partial : array<f32, ${t * r}>;
+      fn main(index : i32) {
+        // flat workgroup index: tfjs spreads large dispatches over x, y and z
+        let wg = i32(workgroupId.z * numWorkgroups.x * numWorkgroups.y + workgroupId.y * numWorkgroups.x + workgroupId.x);
+        let lane = localIndex % ${t}u;
+        let outRow = wg * ${r} + i32(localIndex / ${t}u);
+        let row = min(outRow, uniforms.numRows - 1); // no early return: barriers below
+        var sum = 0.0;
+        for (var j = i32(lane); j < uniforms.rowVecs; j = j + ${t}) {
+          let words = bitcast<vec4<u32>>(W[row * uniforms.rowVecs + j]);
+          let scaleBias = getScaleBias(row, j);
+          var weighted = 0.0;
+          var total = vec4<f32>(0.0);
+          for (var i = 0; i < 4; i = i + 1) {
+            let a = X[8 * j + 2 * i];
+            let b = X[8 * j + 2 * i + 1];
+            weighted = weighted + dot(getEven(words[i]), vec4<f32>(a.xz, b.xz)) + dot(getOdd(words[i]), vec4<f32>(a.yw, b.yw));
+            total = total + a + b;
+          }
+          sum = sum + scaleBias.x * weighted + scaleBias.y * dot(total, vec4<f32>(1.0));
+        }
+        partial[localIndex] = sum;
+        workgroupBarrier();
+        for (var s = ${t / 2}u; s > 0u; s = s >> 1u) {
+          if (lane < s) {
+            partial[localIndex] = partial[localIndex] + partial[localIndex + s];
+          }
+          workgroupBarrier();
+        }
+        if (lane == 0u && outRow < uniforms.numRows) {
+          result[outRow] = partial[localIndex];
+        }
+      }
+    `
+  }
+}
+
+const TILE = 32 // tokens, rows and columns
+const THREADS = 8 // in both directions: 4 tokens and 4 rows per thread
+
+// several tokens: x [numTokens, cols] · storage^T -> [numTokens, rows]. Each workgroup computes a tile of the output
+// and goes over the columns in steps of 32: the inputs and the unpacked weights of the step are loaded into
+// workgroup memory once, then shared by all threads (as tfjs' float32 matMul)
+class MatMulProgram implements WebGPUProgram {
+  variableNames = ["X", "W"]
+  variableComponents = [4, 4]
+  outputShape: number[]
+  shaderKey = "q4MatMul"
+  dispatchLayout: { x: number[] }
+  dispatch: Size3
+  workgroupSize: Size3 = [THREADS * THREADS, 1, 1]
+  uniforms = `${ROW_UNIFORMS} numTokens : i32,`
+
+  constructor(outputShape: number[], numRows: number, numTokens: number) {
+    this.outputShape = outputShape // [..., numRows]
+    this.dispatchLayout = { x: allDims(outputShape) }
+    this.dispatch = [Math.ceil(numRows / TILE) * Math.ceil(numTokens / TILE), 1, 1]
+  }
+
+  getUserCode() {
+    const vecs = TILE / 4 // vec4s per token or row of a tile
+    const perThread = (TILE * vecs) / THREADS ** 2
+    return `
+      ${ROW_SNIPPET}
+      var<workgroup> xTile : array<vec4<f32>, ${TILE * vecs}>; // [token, column / 4]
+      var<workgroup> wTile : array<vec4<f32>, ${TILE * vecs}>; // [row, column / 4]
+      fn main(index : i32) {
+        let wg = i32(workgroupId.z * numWorkgroups.x * numWorkgroups.y + workgroupId.y * numWorkgroups.x + workgroupId.x);
+        let local = i32(localIndex);
+        let tokenTiles = (uniforms.numTokens + ${TILE - 1}) / ${TILE};
+        let tileToken = (wg % tokenTiles) * ${TILE};
+        let tileRow = (wg / tokenTiles) * ${TILE};
+        let threadToken = (local / ${THREADS}) * 4;
+        let threadRow = (local % ${THREADS}) * 4;
+        var sums = array<vec4<f32>, 4>(); // [token][row]
+        for (var j = 0; j < uniforms.rowVecs; j = j + 1) {
+          for (var i = local * ${perThread}; i < (local + 1) * ${perThread}; i = i + 1) {
+            // after the end: the last token again, not written
+            let token = min(tileToken + i / ${vecs}, uniforms.numTokens - 1);
+            xTile[i] = X[(token * uniforms.rowVecs + j) * ${vecs} + i % ${vecs}];
+          }
+          for (var i = local * ${perThread}; i < (local + 1) * ${perThread}; i = i + 2) {
+            let row = min(tileRow + i / ${vecs}, uniforms.numRows - 1);
+            let word = bitcast<vec4<u32>>(W[row * uniforms.rowVecs + j])[(i % ${vecs}) / 2];
+            let scaleBias = getScaleBias(row, j);
+            let even = getEven(word) * scaleBias.x + scaleBias.y;
+            let odd = getOdd(word) * scaleBias.x + scaleBias.y;
+            wTile[i] = vec4<f32>(even.x, odd.x, even.y, odd.y);
+            wTile[i + 1] = vec4<f32>(even.z, odd.z, even.w, odd.w);
+          }
+          workgroupBarrier();
+          for (var k = 0; k < ${vecs}; k = k + 1) {
+            let w = mat4x4<f32>(
+              wTile[threadRow * ${vecs} + k],
+              wTile[(threadRow + 1) * ${vecs} + k],
+              wTile[(threadRow + 2) * ${vecs} + k],
+              wTile[(threadRow + 3) * ${vecs} + k]);
+            for (var t = 0; t < 4; t = t + 1) {
+              sums[t] = sums[t] + xTile[(threadToken + t) * ${vecs} + k] * w; // a dot product per row
+            }
+          }
+          workgroupBarrier();
+        }
+        for (var t = 0; t < 4; t = t + 1) {
+          let token = tileToken + threadToken + t;
+          for (var r = 0; r < 4; r = r + 1) {
+            let row = tileRow + threadRow + r;
+            if (token < uniforms.numTokens && row < uniforms.numRows) {
+              result[token * uniforms.numRows + row] = sums[t][r];
+            }
+          }
+        }
+      }
+    `
+  }
+}
+
+// x: float32 [..., cols] with numTokens rows -> float32 outputShape [..., rows]
+export function runMatMul(
+  backend: WebGPUBackend,
+  x: tf.TensorInfo,
+  storage: Storage,
+  numTokens: number,
+  outputShape: number[],
+) {
+  const inputs = [x, storageInfo(storage)]
+  const rowUniforms = getRowUniforms(storage)
+  if (numTokens === 1) {
+    const program = new MatVecProgram(outputShape, storage.rows)
+    return backend.runWebGPUProgram(program, inputs, "float32", int32Uniforms(...rowUniforms))
+  }
+  const program = new MatMulProgram(outputShape, storage.rows, numTokens)
+  const uniforms = int32Uniforms(...rowUniforms, numTokens)
+  return backend.runWebGPUProgram(program, inputs, "float32", uniforms)
+}
+
+// a program that computes each output value from a single weight
+abstract class ValueProgram implements WebGPUProgram {
+  abstract variableNames: string[]
+  abstract shaderKey: string
+  outputShape: number[]
+  dispatchLayout: { x: number[] }
+  dispatch: Size3
+  workgroupSize: Size3 = [64, 1, 1]
+  size = true
+  uniforms = "rows : i32, cols : i32,"
+
+  constructor(outputShape: number[]) {
+    this.outputShape = outputShape
+    this.dispatchLayout = { x: allDims(outputShape) }
+    this.dispatch = webgpu_util.computeDispatch(
+      this.dispatchLayout,
+      outputShape,
+      this.workgroupSize,
+    )
+  }
+
+  abstract getRowCol(): string // defines r and c for the output index
+
+  getUserCode() {
+    return `
+      fn main(index : i32) {
+        if (index < uniforms.size) {
+          ${this.getRowCol()}
+          let i = r * uniforms.cols + c;
+          let value = (bitcast<u32>(W[i / ${WEIGHTS_PER_WORD}]) >> (4u * u32(i % ${WEIGHTS_PER_WORD}))) & 15u;
+          let params = uniforms.rows * uniforms.cols / ${WEIGHTS_PER_WORD} + 2 * (i / ${GROUP_SIZE});
+          result[index] = f32(value) * bitcast<f32>(W[params]) + bitcast<f32>(W[params + 1]);
+        }
+      }
+    `
+  }
+}
+
+class UnpackProgram extends ValueProgram {
+  variableNames = ["W"]
+  shaderKey: string
+
+  constructor(
+    outputShape: number[],
+    private transposed: boolean,
+  ) {
+    super(outputShape)
+    this.shaderKey = `q4Unpack_${transposed}`
+  }
+
+  getRowCol() {
+    return this.transposed
+      ? "let r = index % uniforms.rows; let c = index / uniforms.rows;"
+      : "let r = index / uniforms.cols; let c = index % uniforms.cols;"
+  }
+}
+
+// the logical float32 values (row-major): the storage [rows, cols] or, transposed, [cols, rows]
+// outputShape: any shape with rows * cols values
+export function runUnpack(
+  backend: WebGPUBackend,
+  storage: Storage,
+  transposed: boolean,
+  outputShape: number[],
+) {
+  const program = new UnpackProgram(outputShape, transposed)
+  const uniforms = int32Uniforms(storage.rows, storage.cols)
+  return backend.runWebGPUProgram(program, [storageInfo(storage)], "float32", uniforms)
+}
+
+class GatherRowsProgram extends ValueProgram {
+  variableNames = ["I", "W"]
+  shaderKey = "q4GatherRows"
+
+  getRowCol() {
+    return `
+      let r = clamp(I[index / uniforms.cols], 0, uniforms.rows - 1);
+      let c = index % uniforms.cols;
+    `
+  }
+}
+
+// rows of the storage (embedding lookup): indices [...] -> [..., cols]
+export function runGatherRows(backend: WebGPUBackend, indices: tf.TensorInfo, storage: Storage) {
+  const program = new GatherRowsProgram([...indices.shape, storage.cols])
+  const uniforms = int32Uniforms(storage.rows, storage.cols)
+  return backend.runWebGPUProgram(program, [indices, storageInfo(storage)], "float32", uniforms)
+}

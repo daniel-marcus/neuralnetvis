@@ -132,7 +132,7 @@ interface DownloadStatusProps {
   onCancel?: () => void
 }
 
-// "Loading model weights", e.g. "12.8/709 MB (2 %)" and "cancel" in the rows below
+// "Loading model weights", e.g. "12.8/222 MB (5 %)" and "cancel" in the rows below
 function DownloadStatus({ loaded = 0, total, onCancel }: DownloadStatusProps) {
   return (
     <>

@@ -1,7 +1,9 @@
 import * as tf from "@tensorflow/tfjs"
 import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
+import type { Initializer } from "@tensorflow/tfjs-layers/dist/initializers"
 import type { Kwargs } from "@tensorflow/tfjs-layers/dist/types"
 import { causalAdder, getAttentionInputRange, type CachedKeysValues } from "./multi-head-attention"
+import { getInitializer } from "./registry"
 import { rmsNormalize } from "./rms-normalization"
 import type { LayerDef } from "./types"
 
@@ -29,6 +31,7 @@ export interface RotaryGroupQueryAttentionArgs extends LayerArgs {
   dropout?: number // ignored (inference)
   ropeMaxWavelength?: number
   qkNormEpsilon?: number | null // null: no qk-norm
+  kernelInitializer?: string | tf.serialization.ConfigDict
 }
 
 type Input = tf.Tensor | tf.SymbolicTensor
@@ -42,6 +45,7 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
   private numKeyValueHeads: number
   private ropeMaxWavelength: number
   private qkNormEpsilon: number | null
+  private kernelInitializer: Initializer
   // Keras: mha(x, x, use_causal_mask=True), kept on the layer as in Keras3MultiHeadAttentionLayer
   private useCausalMask = false
   private kernels!: Record<"query" | "key" | "value" | "output", tf.LayerVariable>
@@ -70,6 +74,7 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
     this.numKeyValueHeads = args.numKeyValueHeads
     this.ropeMaxWavelength = args.ropeMaxWavelength ?? 10000
     this.qkNormEpsilon = args.qkNormEpsilon ?? null
+    this.kernelInitializer = getInitializer(args.kernelInitializer ?? "glorotUniform")
   }
 
   // weights as the sublayers in Keras (EinsumDense kernels "bqm,muh->bquh" etc., RMSNormalization scales),
@@ -80,7 +85,7 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
     this.seqLen = (shape[1] as number | null) ?? 0
     const [h, nq, nkv] = [this.headDim, this.numQueryHeads, this.numKeyValueHeads]
     const kernel = (name: string, kernelShape: number[]) =>
-      this.addWeight(`${name}/kernel`, kernelShape, "float32", tf.initializers.glorotUniform({}))
+      this.addWeight(`${name}/kernel`, kernelShape, "float32", this.kernelInitializer)
     this.kernels = {
       query: kernel("query", [dim, nq, h]),
       key: kernel("key", [dim, nkv, h]),

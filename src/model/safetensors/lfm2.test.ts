@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { getWeightsFromSafetensors } from "."
+import { unpackWeight } from "@/model/packed/format"
+import { getQuantizedWeights, getWeightsFromSafetensors, isQuantizedWeight } from "."
 import { transposeRows } from "./lfm2"
 import { makeSafetensors } from "./test-utils"
 import type * as tf from "@tensorflow/tfjs"
@@ -140,5 +141,74 @@ describe("mapLfm2", () => {
     const buffer = makeSafetensors(checkpoint)
     const unknown = [...specs, spec("block_0_unknown/kernel", [d])]
     expect(() => getWeightsFromSafetensors(buffer, unknown, "lfm2")).toThrow("unknown weight")
+  })
+})
+
+describe("mapLfm2 with 4-bit weights", () => {
+  const [hidden, kernelSize] = [128, 3]
+  const groups = hidden / 64
+  const quantized = (name: string, rows: number) => ({
+    [`${name}.weight`]: {
+      shape: [rows, hidden / 8],
+      data: Array.from({ length: (rows * hidden) / 8 }, (_, i) => (i * 0x9e3779b1) % 2 ** 32),
+      dtype: "U32",
+    },
+    [`${name}.scales`]: {
+      shape: [rows, groups],
+      data: Array.from({ length: rows * groups }, (_, i) => 1 + i / 1024),
+    },
+    [`${name}.biases`]: {
+      shape: [rows, groups],
+      data: Array.from({ length: rows * groups }, (_, i) => -i),
+    },
+  })
+  const conv = Array.from({ length: hidden * kernelSize }, (_, i) => i)
+  const buffer = makeSafetensors({
+    ...quantized("model.embed_tokens", 5),
+    ...quantized("model.layers.0.conv.in_proj", 3 * hidden),
+    "model.layers.0.conv.conv.weight": { shape: [hidden, kernelSize, 1], data: conv }, // MLX layout
+  })
+  const specs = [
+    spec("token_embedding/embeddings", [5, hidden]),
+    ...["b", "c", "x"].map((part) => spec(`block_0_conv_${part}/kernel`, [hidden, hidden])),
+    spec("block_0_conv/depthwise_kernel", [kernelSize, hidden, 1]),
+  ]
+  const weights = [...getQuantizedWeights(buffer, specs, "lfm2")].map(({ weight }) => weight)
+  const getValues = (i: number) => {
+    const w = weights[i]
+    return Array.from(isQuantizedWeight(w) ? unpackWeight(w) : w)
+  }
+
+  it("should keep the Linear weights and the embeddings quantized, not the conv kernel", () => {
+    expect(weights.map(isQuantizedWeight)).toEqual([true, true, true, true, false])
+    expect(getValues(4)).toEqual(transpose(conv, hidden))
+  })
+
+  it("should split in_proj into B, C and x with their scales and biases, transposed", () => {
+    const { data: words } = quantized("in_proj", 3 * hidden)["in_proj.weight"]
+    for (const [part, j] of [0, 1, 2].entries()) {
+      const values = getValues(1 + part)
+      // first weight of the 2nd row and of its 2nd group
+      const row = j * hidden + 1
+      const getExpected = (col: number) => {
+        const value = (words[(row * hidden + col) / 8] >>> 0) & 15
+        const group = row * groups + col / 64
+        return Math.fround(value * (1 + group / 1024) - group)
+      }
+      expect(values[1]).toBe(getExpected(0)) // [cols, rows]
+      expect(values[64 * hidden + 1]).toBe(getExpected(64))
+    }
+  })
+
+  it("should unpack the weights for backends without 4-bit kernels", () => {
+    const buffers = getWeightsFromSafetensors(buffer, specs, "lfm2")
+    for (const [i, { name }] of specs.entries()) {
+      expect(Array.from(new Float32Array(buffers[i])), name).toEqual(getValues(i))
+    }
+  })
+
+  it("should throw for weights of another size", () => {
+    const wrong = [spec("token_embedding/embeddings", [4, hidden])]
+    expect(() => [...getQuantizedWeights(buffer, wrong, "lfm2")]).toThrow("expected 512 values")
   })
 })

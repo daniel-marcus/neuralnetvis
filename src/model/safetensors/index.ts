@@ -1,6 +1,7 @@
 import type * as tf from "@tensorflow/tfjs"
 import { mapGpt2 } from "./gpt2"
 import { mapLfm2 } from "./lfm2"
+import type { QuantizedWeight } from "@/model/packed/format"
 
 // Weights of pretrained models from Hugging Face (model.safetensors) instead of weight files in the repo.
 // Format: 8 bytes header size (little-endian) + JSON header {name: {dtype, shape, data_offsets}} + data,
@@ -10,6 +11,7 @@ export interface SafeTensor {
   dtype: string
   shape: number[]
   data: Float32Array // parsed tensors: decoded on each access, see parseSafetensors
+  words?: Uint32Array // U32 only (4-bit weights of MLX checkpoints): instead of data
 }
 
 export type SafeTensors = Record<string, SafeTensor>
@@ -20,9 +22,9 @@ interface HeaderEntry {
   data_offsets: [number, number]
 }
 
-// F32 or BF16 (e.g. LFM2.5), both as float32.
+// F32 or BF16, both as float32, and U32 (packed 4-bit weights, see model/packed/format.ts).
 // The data is decoded on each access of tensor.data (not kept): large checkpoints are not held in memory twice
-// while they are mapped to the model's weights, e.g. LFM2.5: 0.7 GB BF16 -> 1.4 GB float32 (+ transposed copies).
+// while they are mapped to the model's weights, e.g. 0.7 GB BF16 -> 1.4 GB float32 (+ transposed copies).
 // Tensors are copies: the data in the file is not necessarily 4-byte aligned, and tfjs needs separate buffers.
 // skip: names of tensors that are not needed (e.g. attention masks)
 export function parseSafetensors(buffer: ArrayBuffer, skip?: (name: string) => boolean) {
@@ -42,9 +44,22 @@ export function parseSafetensors(buffer: ArrayBuffer, skip?: (name: string) => b
     },
   ] of Object.entries(header)) {
     if (skip?.(name)) continue
-    const decode = decoders[dtype]
-    if (!decode) throw new Error(`Unsupported dtype ${dtype} for ${name} (only F32, BF16)`)
     const [from, to] = [dataStart + start, dataStart + end]
+    if (dtype === "U32") {
+      tensors[name] = {
+        dtype,
+        shape,
+        get data(): Float32Array {
+          throw new Error(`${name} is quantized`)
+        },
+        get words() {
+          return new Uint32Array(buffer.slice(from, to))
+        },
+      }
+      continue
+    }
+    const decode = decoders[dtype]
+    if (!decode) throw new Error(`Unsupported dtype ${dtype} for ${name} (only F32, BF16, U32)`)
     tensors[name] = {
       dtype,
       shape,
@@ -99,6 +114,8 @@ export function writeSafetensors(
 export type SafetensorsMapper = {
   skip?: (name: string) => boolean
   map: (tensors: SafeTensors, weightSpecs: tf.io.WeightsManifestEntry[]) => Float32Array[]
+  // 4-bit checkpoints: one weight, the others (e.g. norms) as float32. map unpacks them (without WebGPU)
+  mapQuantized?: (tensors: SafeTensors, specName: string) => Float32Array | QuantizedWeight
 }
 
 export const safetensorsMappers = {
@@ -130,4 +147,28 @@ export function getWeightsFromSafetensors(
   return weights.map((w) =>
     w.byteOffset === 0 && w.byteLength === w.buffer.byteLength ? w.buffer : w.slice().buffer,
   ) as ArrayBuffer[]
+}
+
+export const isQuantizedWeight = (w: Float32Array | QuantizedWeight): w is QuantizedWeight =>
+  "words" in w
+
+// the weights of a 4-bit checkpoint one after the other: each one can be uploaded to the GPU before the next one is
+// read
+export function* getQuantizedWeights(
+  buffer: ArrayBuffer,
+  weightSpecs: tf.io.WeightsManifestEntry[],
+  mapperName: SafetensorsMapperName,
+) {
+  const { skip, mapQuantized }: SafetensorsMapper = safetensorsMappers[mapperName]
+  if (!mapQuantized) throw new Error(`No 4-bit weights for ${mapperName}`)
+  const tensors = parseSafetensors(buffer, skip)
+  for (const spec of weightSpecs) {
+    const weight = mapQuantized(tensors, spec.name)
+    const size = spec.shape.reduce((a, b) => a * b, 1)
+    const actual = isQuantizedWeight(weight) ? weight.rows * weight.cols : weight.length
+    if (actual !== size) {
+      throw new Error(`${spec.name}: expected ${size} values [${spec.shape}], got ${actual}`)
+    }
+    yield { spec, weight }
+  }
 }

@@ -145,7 +145,7 @@ function ModelStatus() {
       <div>
         Load {modelName}?{" "}
         {modelName === BROWSER_MODEL.name && (
-          <Hint>{BROWSER_MODEL.downloadSize} download (once), ~2 GB of GPU memory </Hint>
+          <Hint>{BROWSER_MODEL.downloadSize} download (once), ~0.8 GB of GPU memory </Hint>
         )}
         [Y/n]
       </div>

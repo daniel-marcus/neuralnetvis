@@ -1,6 +1,6 @@
 import * as tf from "@tensorflow/tfjs"
 import { withProgress, type OnProgressCb } from "@/data/npy-loader"
-import type { ModelDef } from "./models"
+import { getSafetensorsUrls, type ModelDef } from "./models"
 
 // Pretrained models: the downloaded files (model.json + weights) are stored as they are in the Cache Storage.
 // model.save() to IndexedDB was very slow for large models (all weights read back from the GPU and written as
@@ -72,16 +72,20 @@ export async function isModelCached({ path, version, safetensors }: ModelDef) {
   return hits.every(Boolean)
 }
 
-// removes the files of other versions of the model (same directory or safetensors file, other ?v=)
+// removes the files of other versions of the model (same directory or safetensors file, other ?v=), and safetensors
+// files that no model uses anymore (a new version can have another URL)
 export async function removeOldVersions({ path, version, safetensors }: ModelDef) {
   const cache = await openCache()
   if (!cache) return
   const modelDir = new URL(".", new URL(path, location.href)).href
   const safetensorsUrl = safetensors && withoutVersion(new URL(safetensors.url))
+  const usedUrls = new Set(getSafetensorsUrls())
   for (const request of await cache.keys()) {
     const url = new URL(request.url)
     const isModelFile = url.href.startsWith(modelDir) || withoutVersion(url) === safetensorsUrl
-    if (isModelFile && url.searchParams.get("v") !== version) await cache.delete(request)
+    const isOldVersion = isModelFile && url.searchParams.get("v") !== version
+    const isUnused = url.pathname.endsWith(".safetensors") && !usedUrls.has(withoutVersion(url))
+    if (isOldVersion || isUnused) await cache.delete(request)
   }
 }
 

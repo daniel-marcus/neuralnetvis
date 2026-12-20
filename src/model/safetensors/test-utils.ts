@@ -1,5 +1,5 @@
 // builds a safetensors file in memory, see parseSafetensors
-// dtype BF16: the upper 16 bits of the float32 values (exact for e.g. 1.5, -0.25), otherwise 4 bytes per value
+// dtype BF16: the upper 16 bits of the float32 values (exact for e.g. 1.5, -0.25), U32: integers, otherwise float32
 export function makeSafetensors(
   tensors: Record<string, { shape: number[]; data: number[] | Float32Array; dtype?: string }>,
   headerPadding = 0, // spaces after the JSON header, e.g. to test unaligned data
@@ -23,7 +23,8 @@ export function makeSafetensors(
       if (dtype === "BF16") {
         float32.setFloat32(0, value, true)
         view.setUint16(pos, float32.getUint16(2, true), true)
-      } else view.setFloat32(pos, value, true)
+      } else if (dtype === "U32") view.setUint32(pos, value, true)
+      else view.setFloat32(pos, value, true)
       pos += bytesPerValue(dtype)
     }
   }

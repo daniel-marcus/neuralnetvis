@@ -5,6 +5,7 @@ import "@tensorflow/tfjs-backend-wasm"
 import { setWasmPaths } from "@tensorflow/tfjs-backend-wasm"
 import { getModel, useGlobalStore } from "@/store"
 import { skipIdentityTransposes } from "./skip-identity-transposes"
+import { registerPackedKernels } from "./packed/packed"
 
 setWasmPaths("/wasm/")
 
@@ -13,6 +14,7 @@ setWasmPaths("/wasm/")
 tf.env().set("WEBGPU_CPU_FORWARD", false)
 
 for (const backend of getAvailableBackends()) skipIdentityTransposes(backend)
+registerPackedKernels() // 4-bit weights (WebGPU)
 
 export type Backend = "webgpu" | "wasm" | "webgl" | "cpu"
 

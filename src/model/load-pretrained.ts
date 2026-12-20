@@ -1,9 +1,13 @@
 import * as tf from "@tensorflow/tfjs"
 import { isDebug } from "@/store"
-import { getWeightsFromSafetensors } from "./safetensors"
+import { freeAllUnusedGpuBuffers } from "./free-gpu-buffers"
+import { canUsePackedWeights, makePackedTensor } from "./packed/packed"
+import { withPlaceholders } from "./packed/placeholder"
+import { getQuantizedWeights, getWeightsFromSafetensors, isQuantizedWeight } from "./safetensors"
 import { getCachedFetch, removeOldVersions } from "./model-cache"
 import "./layers" // registers the custom layers
 import type { ModelDef } from "./models"
+import type { SafetensorsMapperName } from "./safetensors"
 
 interface LoadOptions {
   signal?: AbortSignal // cancels the download
@@ -28,6 +32,12 @@ export async function loadPretrained(
     time("download")
     signal?.throwIfAborted() // e.g. from the cache
     onInit?.()
+    if (safetensors.is4Bit && canUsePackedWeights()) {
+      const model = await load4BitModel(modelJson, weightsBuffer, safetensors.mapper)
+      time("init (4-bit)")
+      removeOldVersions(modelDef)
+      return model
+    }
     const weightSpecs = modelJson.weightsManifest.flatMap((group) => group.weights)
     const weightData = getWeightsFromSafetensors(weightsBuffer, weightSpecs, safetensors.mapper)
     artifacts = { modelTopology: modelJson.modelTopology, weightSpecs, weightData }
@@ -43,6 +53,33 @@ export async function loadPretrained(
   time("init")
   removeOldVersions(modelDef)
   return model
+}
+
+// The weights are assigned to the model's variables one by one: tfjs' weight loading (weightData) needs float32
+async function load4BitModel(
+  { modelTopology, weightsManifest }: tf.io.ModelJSON,
+  buffer: ArrayBuffer,
+  mapper: SafetensorsMapperName,
+) {
+  const topology = withPlaceholders(modelTopology)
+  const model = await tf.loadLayersModel(tf.io.fromMemory({ modelTopology: topology }))
+  const weights: Record<string, tf.Tensor> = {}
+  try {
+    const weightSpecs = weightsManifest.flatMap((group) => group.weights)
+    for (const { spec, weight } of getQuantizedWeights(buffer, weightSpecs, mapper)) {
+      weights[spec.name] = isQuantizedWeight(weight)
+        ? makePackedTensor(weight, spec.shape)
+        : tf.tensor(weight, spec.shape)
+    }
+    model.loadWeights(weights) // by name, all of them are required
+    return model
+  } catch (e) {
+    model.dispose()
+    throw e
+  } finally {
+    tf.dispose(weights) // the variables keep the data
+    freeAllUnusedGpuBuffers()
+  }
 }
 
 function getTimer() {

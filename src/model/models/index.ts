@@ -8,7 +8,8 @@ export interface ModelDef {
   sourceUrl?: string
   lazyLoadWeights?: boolean
   // weights from a safetensors file (e.g. Hugging Face) instead of the weight files in model.json
-  safetensors?: { url: string; mapper: SafetensorsMapperName }
+  // is4Bit: MLX checkpoint with 4-bit weights, they stay 4-bit on the GPU with WebGPU, see model/packed
+  safetensors?: { url: string; mapper: SafetensorsMapperName; is4Bit?: boolean }
   // dsKey?: string
 }
 
@@ -110,12 +111,13 @@ const models = defineModels({
     key: "lfm2.5-350m",
     name: "LFM2.5-350M",
     path: "/models/lfm2.5-350m/model.json", // see ml-notebooks/lfm2.py
-    version: "1.0",
-    sourceUrl: "https://huggingface.co/LiquidAI/LFM2.5-350M",
+    version: "2.0", // 4-bit (1.0: BF16)
+    sourceUrl: "https://huggingface.co/LiquidAI/LFM2.5-350M-MLX-4bit",
     lazyLoadWeights: true,
     safetensors: {
-      url: "https://huggingface.co/LiquidAI/LFM2.5-350M/resolve/9e6c6ccf47cd318696e137d381a7ded8fe4df09f/model.safetensors",
+      url: "https://huggingface.co/LiquidAI/LFM2.5-350M-MLX-4bit/resolve/f6cb4e006bb7a2d8a6afa14ec0a53e0586f65a5b/model.safetensors",
       mapper: "lfm2",
+      is4Bit: true,
     },
   },
 })
@@ -125,3 +127,6 @@ export type ModelKey = keyof typeof models
 export function getModelDef(modelKey: ModelKey): ModelDef | undefined {
   return models[modelKey]
 }
+
+export const getSafetensorsUrls = () =>
+  Object.values<ModelDef>(models).flatMap(({ safetensors }) => safetensors?.url ?? [])

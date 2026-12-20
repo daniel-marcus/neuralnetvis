@@ -35,7 +35,7 @@ The app comes with a pretrained model for each of the above-mentioned datasets. 
 - [MobileNetV2](https://keras.io/api/applications/mobilenet/#mobilenetv2-function): Google's MobileNetV2 for image classification, trained on ImageNet data (224x224x3)
 - [TinyStories-3M](https://huggingface.co/roneneldan/TinyStories-3M): GPT-Neo model trained on TinyStories, converted with a smaller vocabulary (10,247 tokens)
 - [GPT-2](https://huggingface.co/openai-community/gpt2): OpenAI's GPT-2 small (124M parameters) for next token prediction on any text you type (no dataset). The weights (548 MB) are loaded from Hugging Face (`model.safetensors`) and mapped to the tfjs model in the browser
-- [LFM2.5-350M](https://huggingface.co/LiquidAI/LFM2.5-350M): Liquid AI's small chat model (354M parameters, short convolutions and grouped query attention) for chats in the text area (no dataset). The weights (709 MB, bfloat16) are loaded from Hugging Face and mapped to the tfjs model in the browser ([LFM Open License](https://huggingface.co/LiquidAI/LFM2.5-350M/blob/main/LICENSE))
+- [LFM2.5-350M](https://huggingface.co/LiquidAI/LFM2.5-350M): Liquid AI's small chat model (354M parameters, short convolutions and grouped query attention) for chats in the text area (no dataset). The [4-bit weights](https://huggingface.co/LiquidAI/LFM2.5-350M-MLX-4bit) (222 MB, MLX format) are loaded from Hugging Face, mapped to the tfjs model in the browser and stay 4-bit on the GPU (custom WebGPU kernels, see `src/model/packed`; [LFM Open License](https://huggingface.co/LiquidAI/LFM2.5-350M/blob/main/LICENSE))
 
 ### Model Import (experimental)
 
@@ -50,7 +50,7 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 
 [/terminal](https://neuralnetvis.app/terminal) is a minimal shell to explore the projects (`help` lists the commands). From there, `chat` opens [/chat](https://neuralnetvis.app/chat), a playground for a small LLM agent:
 
-- Chat with LFM2.5-350M, which runs locally in your browser (requires WebGPU and about 2 GB of GPU memory, downloads 709 MB once)
+- Chat with LFM2.5-350M, which runs locally in your browser (requires WebGPU and about 0.8 GB of GPU memory, downloads 222 MB of 4-bit weights once)
 - Or with any model of a local [Ollama](https://ollama.com) server: `/model` lists them, `/model <name>` switches
 - The model can call tools: a calculator, the current time, the weather, Wikipedia, Python and files (`/tools`)
 - The weather comes from [Open-Meteo](https://open-meteo.com) and facts from [Wikipedia](https://en.wikipedia.org): the city or the search query of a call is sent to them. `/tools <name>` switches a tool off
@@ -69,6 +69,7 @@ Ollama is expected at `http://localhost:11434`, with a context of up to 8,192 to
 pnpm install
 pnpm dev    # http://localhost:3000
 pnpm test
+pnpm test:webgpu    # 4-bit weights, in your installed Chrome (after tfjs updates or changes in src/model/packed)
 ```
 
 ## Folder Structure
