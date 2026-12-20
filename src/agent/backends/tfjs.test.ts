@@ -111,6 +111,21 @@ describe("pickToken", () => {
     expect(values).toEqual(new Float32Array(logits))
   })
 
+  it("samples only the tokens that are not much less likely than the best one", () => {
+    const many = new Float32Array(1000).fill(-100)
+    many[700] = 3
+    many[300] = 2.5 // before the best one
+    many[900] = 3 - 30 * 0.5 - 0.01 // just too unlikely
+    const counts = new Map<number, number>()
+    for (let i = 0; i < 5000; i++) {
+      const token = pickToken(many, [], { temperature: 0.5 })
+      counts.set(token, (counts.get(token) ?? 0) + 1)
+    }
+    expect([...counts.keys()].toSorted()).toEqual([300, 700])
+    const expected = 1 / (1 + Math.exp(-0.5 / 0.5)) // of 700
+    expect(Math.abs(counts.get(700)! / 5000 - expected)).toBeLessThan(0.03)
+  })
+
   it("samples with the probabilities of the softmax", () => {
     const n = 20000
     const temperature = 0.8

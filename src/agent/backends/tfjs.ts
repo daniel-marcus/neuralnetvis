@@ -119,11 +119,19 @@ export function pickToken(
   }
   const best = argMax(logits)
   if (temperature <= 0) return best
-  // relative to the best token, not normalized
+  // only the tokens that are at most e^CUTOFF less likely than the best one (the others together have less than
+  // vocabSize · e^-CUTOFF of its probability): a few instead of the whole vocabulary (LFM3: 128000, 2.8 ms per token)
   const max = logits[best]
-  const probs = logits.map((logit) => Math.exp((logit - max) / temperature))
-  return sampleNextToken(probs, { temperature: 1, topP })
+  const min = max - CUTOFF * temperature
+  const candidates: number[] = []
+  for (let token = 0; token < logits.length; token++)
+    if (logits[token] >= min) candidates.push(token)
+  // relative to the best token, not normalized
+  const probs = candidates.map((token) => Math.exp((logits[token] - max) / temperature))
+  return candidates[sampleNextToken(probs, { temperature: 1, topP })]
 }
+
+const CUTOFF = 30 // e^-30 ≈ 1e-13
 
 function argMax(values: Float32Array) {
   let best = 0
