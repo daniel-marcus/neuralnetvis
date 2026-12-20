@@ -114,6 +114,10 @@ function useFullSize(isActive: boolean) {
   return fullSize
 }
 
+// large enough to zoom out from the largest models (LFM3: 3800 long, initial camera distance 3300)
+// depth precision depends almost only on the near plane
+const CAMERA_FAR = 50000
+
 const CanvasViewInner = (props: CanvasViewProps) => {
   const { isActive, initialState, ownCanvas } = props
   const invalidate = useThree((s) => s.invalidate)
@@ -162,7 +166,7 @@ const CanvasViewInner = (props: CanvasViewProps) => {
         makeDefault
         position={initialState?.cameraPos ?? defaultState.cameraPos}
         zoom={0.1}
-        far={5000}
+        far={CAMERA_FAR}
       />
       <OrbitControls
         makeDefault
