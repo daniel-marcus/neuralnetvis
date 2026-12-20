@@ -128,6 +128,37 @@ describe.each([
     expect(incremental.update(tokens, outputs)).toBeUndefined()
   })
 
+  it("advance returns only the new rows and keeps only the model output", () => {
+    const full = new IncrementalActivations(model, outputs)
+    const incremental = new IncrementalActivations(model, outputs, { keepRows: false })
+    // grows by 3, 1 and 2 tokens, the same text, edited text, shorter text
+    const texts = [3, 4, 6, 6]
+      .map((n) => tokens.slice(0, n))
+      .concat([
+        [7, 7, 7, 7],
+        [7, 7],
+      ])
+    const starts = texts.map((text) => {
+      const { start, rows, output } = incremental.advance(text)!
+      const expected = full.update(text, outputs)!
+      const numNew = text.length - start
+      expect(rows.length).toBe(numNew ? outputs.length - 1 : 0)
+      for (const [i, t] of rows.entries()) {
+        const exp = expected[i].slice([0, start], [1, numNew])
+        expect(t.shape).toEqual(exp.shape)
+        expect(maxDiff(t, exp)).toBeLessThan(1e-5)
+      }
+      expect(maxDiff(output, expected.at(-1)!)).toBeLessThan(1e-5)
+      tf.dispose([rows, output, expected])
+      return start
+    })
+    expect(starts).toEqual([0, 3, 4, 6, 0, 0])
+    expect(() => incremental.update(tokens, outputs)).toThrow()
+    full.dispose()
+    incremental.dispose()
+    expect(incremental.advance(tokens)).toBeUndefined()
+  })
+
   it("keeps only the rows, the keys and values and the convolution inputs of the current text", () => {
     const incremental = new IncrementalActivations(model, outputs)
     tf.dispose(incremental.update(tokens.slice(0, 2), outputs))

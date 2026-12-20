@@ -3,7 +3,8 @@ import { fileURLToPath } from "url"
 import puppeteer from "puppeteer"
 import { createServer } from "vite"
 
-// WebGPU checks of packed 4-bit weights (src/model/packed) in Chrome, see checks.ts: pnpm test:webgpu
+// WebGPU checks in Chrome, pnpm test:webgpu: packed 4-bit weights (src/model/packed, checks.ts), activations in the
+// buffers of the scene (scene-checks.ts)
 // The Node tests (vitest) have no WebGPU. Run after changes to src/model/packed and after tfjs updates
 // (packed.ts patches the WebGPU backend). Exit code 1 if a check fails.
 
@@ -27,7 +28,7 @@ async function main() {
     page.on("console", (msg) => console.log(msg.text()))
     page.on("pageerror", (e) => console.error(e))
     await page.goto(url)
-    const parts = process.argv.slice(2) // "checks" and/or "speed", default: both
+    const parts = process.argv.slice(2) // "checks", "scene" and/or "speed", default: all
     const { failed } = await page.evaluate(
       (p) => (window as unknown as ChecksWindow).webgpuChecks.run(p.length ? p : undefined),
       parts,

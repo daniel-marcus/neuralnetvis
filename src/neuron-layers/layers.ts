@@ -1,10 +1,9 @@
 import { useEffect, useMemo } from "react"
 import type * as tf from "@tensorflow/tfjs"
-import * as THREE from "three/webgpu"
-import { storage } from "three/tsl"
 import { isDebug, useSceneStore } from "@/store"
 import { getMeshParams } from "./layout"
 import { getUnits } from "./helpers"
+import { ActivationsPage } from "./activations-page"
 import { getLayerDef } from "@/model/layers"
 import { getNodeIdx } from "@/model/get-layer-activations"
 import type { InstancedMesh } from "three/webgpu"
@@ -42,7 +41,7 @@ interface LayerOptions {
 
 function createLayers(model: tf.LayersModel, modelKey: string, options: LayerOptions) {
   const { task, hasInputLabels, hasOutputLabels } = options
-  const bufferSlots = getBufferSlots(model, modelKey, task)
+  const { slots, scales } = getModelBuffers(model, modelKey, task)
   const tfLayers = [...model.layers.entries()].filter(([, tfLayer]) => isVisible(tfLayer))
 
   const layers: NeuronLayer[] = []
@@ -72,9 +71,7 @@ function createLayers(model: tf.LayersModel, modelKey: string, options: LayerOpt
     const meshRefs = Array.from({ length: channels }).map(createMeshRef)
     const groupRefs = Array.from({ length: channels }).map(createGroupRef)
 
-    const { page, offset: bufferOffset } = bufferSlots.get(layerIndex)!
-    const activations = page.activations.subarray(bufferOffset, bufferOffset + units)
-    const channelActivations = channelViews(activations, units, channels)
+    const { page, offset: bufferOffset } = slots.get(layerIndex)!
 
     const layer: NeuronLayer = {
       lid: `${modelKey}_${tfLayer.name}_${units}`,
@@ -93,11 +90,9 @@ function createLayers(model: tf.LayersModel, modelKey: string, options: LayerOpt
       hasLabels:
         (layerPos === "input" && hasInputLabels) || (layerPos === "output" && hasOutputLabels),
       hasColorChannels,
-      activations,
-      channelActivations,
-      activationsBuffer: page.actBuffer,
-      storageNode: page.storageNode,
+      page,
       bufferOffset,
+      scales,
     }
     layers.push(layer)
     layersByTfLayer.set(tfLayer, layer)
@@ -110,14 +105,19 @@ function createLayers(model: tf.LayersModel, modelKey: string, options: LayerOpt
   return layers
 }
 
-function channelViews(activations: Float32Array, units: number, channels = 3) {
-  // for color layers: create a new view on the layer activations buffer that includes only the values for the given channelIdx
-  // layer activations buffer has to be like: [...allRed, ...allGreen, ...allBlue], see activations.ts
-  const channelUnits = units / channels
-  return Array.from({ length: channels }).map((_, channelIdx) => {
-    const offset = channelIdx * channelUnits
-    return activations.subarray(offset, offset + channelUnits)
-  })
+// view on the values of a layer in its page: creates the page's JS array, not needed if the values are on the GPU
+type LayerSlot = Pick<NeuronLayer, "page" | "bufferOffset" | "numNeurons">
+
+export function getLayerValues({ page, bufferOffset, numNeurons }: LayerSlot) {
+  return page.getValues().subarray(bufferOffset, bufferOffset + numNeurons)
+}
+
+// for color layers: only the values for the given channelIdx
+// the layer's values have to be like: [...allRed, ...allGreen, ...allBlue], see activations.ts
+export function getChannelValues(layer: LayerSlot, channelIdx: number, numChannels: number) {
+  const channelUnits = layer.numNeurons / numChannels
+  const offset = channelIdx * channelUnits
+  return getLayerValues(layer).subarray(offset, offset + channelUnits)
 }
 
 function getLayerShape(tfLayer: tf.layers.Layer, layerPos: LayerPos, task?: string) {
@@ -142,28 +142,25 @@ function createGroupRef() {
 // Page size = WebGPU default limit for maxStorageBufferBindingSize (128 MiB)
 const MAX_PAGE_UNITS = (128 * 1024 * 1024) / 4
 
-interface BufferPage {
-  activations: Float32Array
-  actBuffer: THREE.StorageBufferAttribute
-  storageNode: THREE.StorageBufferNode<"float">
-}
-
 interface BufferSlot {
-  page: BufferPage
+  page: ActivationsPage
   offset: number
 }
 
-type BufferSlots = Map<number, BufferSlot> // layerIndex -> slot
+interface ModelBuffers {
+  slots: Map<number, BufferSlot> // layerIndex -> slot
+  scales: ActivationsPage
+}
 
 // keyed by model (not by name): models that share a name never share slots
-const bufferSlotsCache = new WeakMap<tf.LayersModel, Map<string | undefined, BufferSlots>>() // model -> task -> slots
+const buffersCache = new WeakMap<tf.LayersModel, Map<string | undefined, ModelBuffers>>() // model -> task -> buffers
 
 // allocates slots for all layers that might be shown (incl. hidden layers), so buffers don't change when toggling them
-function getBufferSlots(model: tf.LayersModel, modelKey: string, task?: string): BufferSlots {
-  let modelCache = bufferSlotsCache.get(model)
+function getModelBuffers(model: tf.LayersModel, modelKey: string, task?: string): ModelBuffers {
+  let modelCache = buffersCache.get(model)
   if (!modelCache) {
     modelCache = new Map()
-    bufferSlotsCache.set(model, modelCache)
+    buffersCache.set(model, modelCache)
   }
   const cached = modelCache.get(task)
   if (cached) return cached
@@ -184,25 +181,22 @@ function getBufferSlots(model: tf.LayersModel, modelKey: string, task?: string):
   }
   pageSizes.push(pageUnits)
 
-  const slots: BufferSlots = new Map()
+  const slots: ModelBuffers["slots"] = new Map()
   pageLayers.forEach((layers, pageIdx) => {
-    const activations = new Float32Array(Math.max(pageSizes[pageIdx], 1))
-    const actBuffer = new THREE.StorageBufferAttribute(activations, 1)
-    actBuffer.name = `${key}_activations_${pageIdx}`
-    // fixed name: otherwise the WGSL var is named after the node id, making every page's shader unique
-    const storageNode = storage(actBuffer, "float", activations.length).setName("activations")
-    const page = { activations, actBuffer, storageNode }
+    const size = Math.max(pageSizes[pageIdx], 1)
+    const page = new ActivationsPage(size, `${key}_activations_${pageIdx}`, "activations")
     for (const { layerIndex, offset } of layers) slots.set(layerIndex, { page, offset })
   })
-  modelCache.set(task, slots)
-  return slots
+  const scales = new ActivationsPage(model.layers.length, `${key}_scales`, "activationScales")
+  const buffers = { slots, scales }
+  modelCache.set(task, buffers)
+  return buffers
 }
 
-// Frees the GPU memory right away (LFM2.5: 262 MB): the garbage collector only knows the small JS objects.
-// If the model is shown again, three.js creates the buffers again
 function disposeBuffers(model: tf.LayersModel) {
-  for (const slots of bufferSlotsCache.get(model)?.values() ?? []) {
-    for (const buffer of new Set([...slots.values()].map((s) => s.page.actBuffer))) buffer.dispose()
+  for (const { slots, scales } of buffersCache.get(model)?.values() ?? []) {
+    for (const page of new Set([...slots.values()].map((s) => s.page))) page.dispose()
+    scales.dispose()
   }
 }
 

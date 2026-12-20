@@ -22,7 +22,7 @@ export function normalizeSequence(tensor: tf.Tensor, numPositions: number): tf.T
     return tensor.div(scale).tanh()
   })
 }
-const SEQUENCE_CONTRAST = 8 // tanh(x / (8 * mean|x|)): average activations at ~1/8 of the color range
+export const SEQUENCE_CONTRAST = 8 // tanh(x / (8 * mean|x|)): average activations at ~1/8 of the color range
 
 export function scaleNormalize(tensor: tf.Tensor, _mean?: tf.Tensor, _std?: tf.Tensor) {
   // z-scale and normalize between -1 and 1

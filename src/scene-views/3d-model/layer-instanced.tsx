@@ -7,6 +7,8 @@ import { NeuronLabels } from "./label"
 import { getMaterial } from "./materials"
 import { useLayerActivations } from "@/model/activations"
 import { YPointer } from "./pointer"
+import { useIsWebGPU } from "@/utils/webgpu"
+import { getChannelValues } from "@/neuron-layers/layers"
 import type { MeshRef, NeuronLayer } from "@/neuron-layers/types"
 import type { Pos } from "@/scene-views/3d-model/utils"
 
@@ -18,7 +20,8 @@ type InstancedLayerProps = NeuronLayer & {
 
 export interface UserData {
   bufferOffset: number // start index in the shared activations storage buffer (WebGPU)
-  instancedActivations: THREE.InstancedBufferAttribute // WebGL fallback
+  layerIndex: number // index of the layer's scale, see normalizedActivation in materials.ts
+  instancedActivations?: THREE.InstancedBufferAttribute // WebGL fallback
 }
 
 export const InstancedLayer = memo(function InstancedLayer(props: InstancedLayerProps) {
@@ -189,19 +192,26 @@ function useNeuronPositions(props: NeuronLayer, meshRef: MeshRef) {
 }
 
 export function useColors(props: NeuronLayer, channelIdx: number) {
-  const { bufferOffset, hasColorChannels, channelActivations, numNeurons } = props
+  const { index, page, scales, bufferOffset, hasColorChannels, numNeurons } = props
+  const isWebGPU = useIsWebGPU()
   const material = useMemo(
-    () => getMaterial(hasColorChannels, channelIdx, props.storageNode),
-    [hasColorChannels, channelIdx, props.storageNode],
+    () => getMaterial(hasColorChannels, channelIdx, page.storageNode, scales.storageNode),
+    [hasColorChannels, channelIdx, page, scales],
   )
-  const colorArray = channelActivations[channelIdx]
+  // WebGPU: the values are only in the storage buffer
+  const numChannels = hasColorChannels ? 3 : 1
+  const colorArray = useMemo(() => {
+    if (isWebGPU) return
+    return getChannelValues({ page, bufferOffset, numNeurons }, channelIdx, numChannels)
+  }, [isWebGPU, page, bufferOffset, numNeurons, channelIdx, numChannels])
   const channelOffset = hasColorChannels ? channelIdx * (numNeurons / 3) : 0
   const userData: UserData = useMemo(
     () => ({
       bufferOffset: bufferOffset + channelOffset,
-      instancedActivations: new THREE.InstancedBufferAttribute(colorArray, 1),
+      layerIndex: index,
+      instancedActivations: colorArray && new THREE.InstancedBufferAttribute(colorArray, 1),
     }),
-    [bufferOffset, channelOffset, colorArray],
+    [bufferOffset, channelOffset, index, colorArray],
   )
   return [material, userData] as const
 }

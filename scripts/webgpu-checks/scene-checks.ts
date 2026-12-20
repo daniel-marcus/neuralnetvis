@@ -1,0 +1,170 @@
+import * as tf from "@tensorflow/tfjs"
+import * as THREE from "three/webgpu"
+import { normalizeSequence } from "@/data/utils"
+import { RMSNormalization } from "@/model/layers/rms-normalization"
+import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
+import { SceneActivations } from "@/model/scene-activations"
+import { ActivationsPage } from "@/neuron-layers/activations-page"
+import { isWebGPUBackend, type TypedWebGPUBackend } from "@/utils/webgpu"
+import type { NeuronLayer } from "@/neuron-layers"
+import type { Log } from "./checks"
+
+// SceneActivations: after every change of the text, the buffers of the scene have to give the same colors as a full
+// forward pass with normalizeSequence. ActivationsPage: relies on private behavior of three.js (its own buffer is used)
+
+const [VOCAB, SEQ_LEN, DIM] = [50, 100, 64]
+
+function createDecoder() {
+  const input = tf.input({ shape: [SEQ_LEN], dtype: "int32" })
+  const apply = (layer: tf.layers.Layer, x: tf.SymbolicTensor | tf.SymbolicTensor[]) =>
+    layer.apply(x) as tf.SymbolicTensor
+  let x = apply(tf.layers.embedding({ inputDim: VOCAB, outputDim: DIM }), input)
+  for (let i = 0; i < 2; i++) {
+    const h = apply(RMSNormalization.constructorFunc({}), x)
+    const attention = RotaryGroupQueryAttention.constructorFunc({
+      headDim: 16,
+      numQueryHeads: 4,
+      numKeyValueHeads: 2,
+    })
+    const attended = attention.apply([h, h], { useCausalMask: true }) as tf.SymbolicTensor
+    x = apply(tf.layers.add(), [x, attended])
+    const up = apply(tf.layers.dense({ units: 2 * DIM, activation: "swish" }), x)
+    x = apply(tf.layers.add(), [x, apply(tf.layers.dense({ units: DIM }), up)])
+  }
+  return tf.model({
+    inputs: input,
+    outputs: apply(tf.layers.dense({ units: VOCAB, activation: "softmax" }), x),
+  })
+}
+
+// the hidden layers in two pages, as in neuron-layers/layers.ts
+function createLayers(model: tf.LayersModel) {
+  const scales = new ActivationsPage(model.layers.length, "check_scales", "activationScales")
+  const hidden = model.layers.slice(1, -1)
+  const getUnits = (l: tf.layers.Layer) => SEQ_LEN * (l.outputShape[2] as number)
+  const half = Math.ceil(hidden.length / 2)
+  return [hidden.slice(0, half), hidden.slice(half)].flatMap((tfLayers, pageIdx) => {
+    const size = tfLayers.reduce((sum, l) => sum + getUnits(l), 0)
+    const page = new ActivationsPage(size, `check_${pageIdx}`, "activations")
+    let offset = 0
+    return tfLayers.map((tfLayer) => {
+      const bufferOffset = offset
+      offset += getUnits(tfLayer)
+      const index = model.layers.indexOf(tfLayer)
+      const numNeurons = getUnits(tfLayer)
+      return { layerPos: "hidden", index, tfLayer, page, scales, bufferOffset, numNeurons }
+    })
+  }) as unknown as NeuronLayer[]
+}
+
+async function readBuffer(device: GPUDevice, source: GPUBuffer) {
+  const { COPY_DST, MAP_READ } = GPUBufferUsage
+  const target = device.createBuffer({ size: source.size, usage: COPY_DST | MAP_READ })
+  const encoder = device.createCommandEncoder()
+  encoder.copyBufferToBuffer(source, 0, target, 0, source.size)
+  device.queue.submit([encoder.finish()])
+  await target.mapAsync(GPUMapMode.READ)
+  const values = new Float32Array(target.getMappedRange().slice(0))
+  target.destroy()
+  return values
+}
+
+export async function runSceneChecks(log: Log) {
+  const result = { passed: 0, failed: [] as string[] }
+  const check = (name: string, ok: boolean, info = "") => {
+    if (ok) result.passed++
+    else result.failed.push(name)
+    log(`  ${ok ? "ok  " : "FAIL"} ${name}${info && `: ${info}`}`)
+  }
+  const { device } = tf.backend() as unknown as { device: GPUDevice }
+  const renderer = new THREE.WebGPURenderer({ device })
+  await renderer.init()
+  if (!isWebGPUBackend(renderer.backend)) throw new Error("no WebGPU renderer")
+  const backend: TypedWebGPUBackend = renderer.backend
+
+  log("[ActivationsPage]")
+  const page = new ActivationsPage(1000, "check", "activations")
+  page.createGpuBuffer(backend)
+  const buffer = backend.get(page.attribute)?.buffer
+  const { createStorageAttribute } = backend as unknown as {
+    createStorageAttribute: (a: THREE.BufferAttribute) => void
+  }
+  createStorageAttribute.call(backend, page.attribute)
+  check("three.js uses the existing buffer", backend.get(page.attribute)?.buffer === buffer)
+  check("size", buffer?.size === 4000)
+  check("no JS array", page.attribute.array.length === 0)
+  page.dispose()
+  check("dispose", !backend.get(page.attribute)?.buffer)
+
+  log("[SceneActivations]")
+  const model = createDecoder()
+  const layers = createLayers(model)
+  const reference = tf.model({
+    inputs: model.inputs,
+    outputs: model.layers.map((l) => l.output as tf.SymbolicTensor),
+  })
+  const scene = new SceneActivations(model, layers, backend)
+  const text = Array.from({ length: SEQ_LEN }, (_, i) => (i * i + 3) % VOCAB)
+  const other = text.map((t) => (t + 7) % VOCAB)
+  const steps: [string, number[]][] = [
+    ["prompt", text.slice(0, 5)],
+    ["1 token", text.slice(0, 6)],
+    ["3 tokens", text.slice(0, 9)],
+    ["more than a chunk", text.slice(0, 90)],
+    ["same text", text.slice(0, 90)],
+    ["other, shorter text", other.slice(0, 12)],
+    ["1 token after it", other.slice(0, 13)],
+    ["new buffers", other.slice(0, 14)],
+    ["full length", text],
+  ]
+  const compare = async (tokens: number[]) => {
+    const output = (await scene.update(tokens))!
+    const padded = [...tokens, ...Array(SEQ_LEN - tokens.length).fill(0)]
+    const input = tf.tensor2d([padded], [1, SEQ_LEN], "int32")
+    const expected = reference.predict(input) as tf.Tensor[]
+    const scales = await readBuffer(device, backend.get(layers[0].scales.attribute)!.buffer!)
+    let [maxDiff, maxPadding] = [0, 0]
+    for (const layer of layers) {
+      const values = await readBuffer(device, backend.get(layer.page.attribute)!.buffer!)
+      const raw = values.subarray(layer.bufferOffset, layer.bufferOffset + layer.numNeurons)
+      const normalized = tf.tidy(() => normalizeSequence(expected[layer.index], tokens.length))
+      const exp = await normalized.data()
+      normalized.dispose()
+      const numText = (layer.numNeurons / SEQ_LEN) * tokens.length
+      for (let i = 0; i < raw.length; i++) {
+        // as normalizedActivation in materials.ts
+        if (i < numText)
+          maxDiff = Math.max(maxDiff, Math.abs(Math.tanh(raw[i] / scales[layer.index]) - exp[i]))
+        else maxPadding = Math.max(maxPadding, Math.abs(raw[i]))
+      }
+    }
+    const outputDiff = tf.tidy(() =>
+      output
+        .sub(expected.at(-1)!.slice([0, tokens.length - 1], [1, 1]))
+        .abs()
+        .max(),
+    )
+    const [diff] = await outputDiff.data()
+    tf.dispose([input, output, outputDiff, expected])
+    return { ok: maxDiff < 1e-4 && maxPadding === 0 && diff < 1e-4, maxDiff, maxPadding, diff }
+  }
+  let numTensors = 0
+  for (const [name, tokens] of steps) {
+    if (name === "new buffers") for (const l of layers) l.page.dispose() // e.g. scene closed and opened
+    const { ok, maxDiff, maxPadding, diff } = await compare(tokens)
+    check(
+      name,
+      ok,
+      `diff ${maxDiff.toExponential(1)}, output ${diff.toExponential(1)}, padding ${maxPadding}`,
+    )
+    if (name === "prompt") numTensors = tf.memory().numTensors
+  }
+  check("no tensors left per update", tf.memory().numTensors === numTensors)
+
+  scene.dispose()
+  check("disposed", (await scene.update(text)) === undefined)
+  for (const l of layers) l.page.dispose()
+  layers[0].scales.dispose()
+  model.dispose()
+  return result
+}

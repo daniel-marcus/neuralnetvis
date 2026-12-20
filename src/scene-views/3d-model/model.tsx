@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import * as THREE from "three/webgpu"
 import { useThree } from "@react-three/fiber"
 import { clearStatus, setStatus, useSceneStore } from "@/store"
@@ -8,12 +8,14 @@ import { moveCameraTo, useAnimatedPosition } from "./utils"
 import { Layer } from "./layer"
 import { HoverComponents } from "./interactions"
 import { useIsPlayMode } from "@/components/tab-menu"
+import { useBackend } from "@/utils/webgpu"
 import type { Pos } from "./utils"
 
 export const Model = () => {
   const layers = useLayers()
   const mountedLayers = useMountedLayers(layers)
   const visibleLayers = useVisibleLayers(layers)
+  useGpuBuffers(mountedLayers)
   useAutoExpand()
   useCameraShifter(visibleLayers)
   return (
@@ -27,6 +29,17 @@ export const Model = () => {
       <HoverComponents />
     </>
   )
+}
+
+// before the first render, see ActivationsPage
+function useGpuBuffers(mountedLayers: NeuronLayer[]) {
+  const backend = useBackend()
+  useLayoutEffect(() => {
+    for (const { page, scales } of mountedLayers) {
+      page.createGpuBuffer(backend)
+      scales.createGpuBuffer(backend)
+    }
+  }, [mountedLayers, backend])
 }
 
 function useAutoExpand() {

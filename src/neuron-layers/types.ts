@@ -3,6 +3,7 @@ import type * as THREE from "three/webgpu"
 import type { RefObject } from "react"
 import type { MeshParams } from "@/neuron-layers/layout"
 import type { LayerConfigMap } from "@/model/layers/types"
+import type { ActivationsPage } from "./activations-page"
 
 // Types for Layers
 
@@ -28,11 +29,9 @@ export interface NeuronLayer {
   prevLayer?: NeuronLayer // the first input layer, e.g. for weights (Add etc. have more than one input)
   hasLabels?: boolean
   hasColorChannels: boolean
-  activations: Float32Array // view on the shared buffer page, used for activation colors, reused for performance = not reactive
-  channelActivations: Float32Array[] // sliced view on activations for color channels
-  activationsBuffer: THREE.StorageBufferAttribute // shared by multiple layers, see bufferOffset
-  storageNode: THREE.StorageBufferNode<"float">
-  bufferOffset: number // start index of this layer's activations in activationsBuffer
+  page: ActivationsPage // activation colors (not reactive), shared by multiple layers, see bufferOffset
+  bufferOffset: number // start index of this layer's activations in the page
+  scales: ActivationsPage // one value per layer (at its index), shared by all layers of the model, see materials.ts
 }
 
 // Types for Neurons

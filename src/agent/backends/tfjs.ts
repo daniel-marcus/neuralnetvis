@@ -1,13 +1,15 @@
 import type * as tf from "@tensorflow/tfjs"
 import { sampleNextToken } from "@/data/next-token"
-import { freeAllUnusedGpuBuffers, freeUnusedGpuBuffers } from "@/model/free-gpu-buffers"
+import {
+  freeAllUnusedGpuBuffers,
+  freeUnusedGpuBuffers,
+  MAX_UNUSED_BYTES,
+} from "@/model/free-gpu-buffers"
 import { IncrementalActivations } from "@/model/incremental-activations"
 import type { ChatOptions } from "../types"
 
 // long prompts in chunks: less memory, and the page can render in between
 const PREFILL_CHUNK = 128
-
-const MAX_UNUSED_BYTES = 512e6 // GPU buffers that tfjs keeps for new tensors
 
 export interface GenerateOptions extends ChatOptions {
   signal?: AbortSignal

@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu"
-import { abs, mix, pow, varying, uv, floor, mod } from "three/tsl"
+import { abs, clamp, max, mix, pow, tanh, varying, uv, floor, mod } from "three/tsl"
 import { vec2, vec3, vec4 } from "three/tsl"
 import { texture, instanceIndex, uniform } from "three/tsl"
 import { Fn, If, Discard, instancedBufferAttribute } from "three/tsl"
@@ -33,21 +33,27 @@ function getUserDataValue<T extends object>(object: THREE.Object3D | null, key: 
 
 const texUniform = (key: keyof UserDataTextured & string) => objectUniform<UserDataTextured>(key)
 
-export function getMaterial(hasColors: boolean, channelIdx: number, storageNode: StorageNode) {
+export function getMaterial(
+  hasColors: boolean,
+  channelIdx: number,
+  storageNode: StorageNode,
+  scalesNode: StorageNode,
+) {
   // instanced meshes can't share the node build anyway (three.js includes object.uuid in the cache key)
-  return createActivationMaterial(hasColors, channelIdx, storageNode)
+  return createActivationMaterial(hasColors, channelIdx, storageNode, scalesNode)
 }
 
 function createActivationMaterial(
   hasColors: boolean,
   channelIdx: number,
   storageNode: StorageNode,
+  scalesNode: StorageNode,
 ) {
   const material = hasColors
     ? new THREE.MeshBasicNodeMaterial({ blending: THREE.AdditiveBlending })
     : new THREE.MeshStandardNodeMaterial()
   if (hasColors) setChannelOffset(material, channelIdx)
-  material.colorNode = activationColor(hasColors, channelIdx, storageNode)
+  material.colorNode = activationColor(hasColors, channelIdx, storageNode, scalesNode)
   return material
 }
 
@@ -56,15 +62,35 @@ interface FnProps {
   renderer: THREE.WebGPURenderer
 }
 
-function activationColor(hasColors: boolean, channelIdx: number, storageNode: StorageNode) {
+// Token models: the buffer has the raw values x and a scale per layer, so that only the new positions have to be
+// written when the text grows (the scale changes with every token), see SceneActivations.
+// Scale 0: the values are already normalized
+function normalizedActivation(
+  storageNode: StorageNode,
+  scalesNode: StorageNode,
+  idx: THREE.Node<"uint">,
+) {
+  const value = storageNode.element(idx).toVar()
+  const scale = scalesNode.element(objectUniformUint<UserData>("layerIndex")).toVar()
+  // clamp: tanh of large values can overflow on some GPUs
+  const normalized = tanh(clamp(value.div(max(scale, 1e-7)), -10, 10))
+  return scale.greaterThan(0).select(normalized, value)
+}
+
+function activationColor(
+  hasColors: boolean,
+  channelIdx: number,
+  storageNode: StorageNode,
+  scalesNode: StorageNode,
+) {
   const posBase = hasColors ? colorBases[channelIdx] : basePos
   // @ts-expect-error function not fully typed
   return Fn(({ object, renderer: { backend } }: FnProps) => {
     const { instancedActivations } = object.userData as UserData
     const idx = instanceIndex.add(objectUniformUint<UserData>("bufferOffset"))
     const normalizedNode = isWebGPUBackend(backend)
-      ? storageNode.element(idx) // uniformArray(activations.array) would also work for WebGL fallback, but is slow in compilation
-      : instancedBufferAttribute<"float">(instancedActivations)
+      ? normalizedActivation(storageNode, scalesNode, idx) // uniformArray(activations.array) would also work for WebGL fallback, but is slow in compilation
+      : instancedBufferAttribute<"float">(instancedActivations!)
     const baseNode = normalizedNode.greaterThanEqual(0.0).select<"vec3">(posBase, baseNeg)
     const srgbColor = mix(baseZero, baseNode, abs(normalizedNode))
     const vColor = pow(srgbColor, vec3(2.2))
@@ -82,9 +108,10 @@ export function getTextureMaterial(
   hasColors: boolean,
   channelIdx: number,
   storageNode: StorageNode,
+  scalesNode: StorageNode,
   shared: boolean,
 ) {
-  if (!shared) return createTextureMaterial(hasColors, channelIdx, storageNode)
+  if (!shared) return createTextureMaterial(hasColors, channelIdx, storageNode, scalesNode)
   let cache = sharedTextureMaterials.get(storageNode)
   if (!cache) {
     cache = new Map()
@@ -93,7 +120,7 @@ export function getTextureMaterial(
   const key = hasColors ? `color_${channelIdx}` : "default"
   let material = cache.get(key)
   if (!material) {
-    material = createTextureMaterial(hasColors, channelIdx, storageNode)
+    material = createTextureMaterial(hasColors, channelIdx, storageNode, scalesNode)
     isShared.add(material)
     cache.set(key, material)
   }
@@ -104,13 +131,18 @@ export function releaseTextureMaterial(material: THREE.Material) {
   if (!isShared.has(material)) material.dispose()
 }
 
-function createTextureMaterial(hasColors: boolean, channelIdx: number, storageNode: StorageNode) {
+function createTextureMaterial(
+  hasColors: boolean,
+  channelIdx: number,
+  storageNode: StorageNode,
+  scalesNode: StorageNode,
+) {
   const material = hasColors
     ? new THREE.MeshBasicNodeMaterial({ blending: THREE.AdditiveBlending })
     : new THREE.MeshStandardNodeMaterial()
   material.transparent = !hasColors // transparency needed for gaps between kernels in Conv layers etc.
   if (hasColors) setChannelOffset(material, channelIdx)
-  material.colorNode = activationColorTexture(hasColors, channelIdx, storageNode)
+  material.colorNode = activationColorTexture(hasColors, channelIdx, storageNode, scalesNode)
   return material
 }
 
@@ -118,6 +150,7 @@ function activationColorTexture(
   hasColors: boolean,
   channelIdx: number,
   storageNode: StorageNode,
+  scalesNode: StorageNode,
   cellGap = 1,
 ) {
   const posBase = hasColors ? colorBases[channelIdx] : basePos
@@ -160,7 +193,7 @@ function activationColorTexture(
     const idxWithOffset = idx.toUint().add(objectUniformUint<UserDataTextured>("bufferOffset"))
     // WebGPU can pick the value directly from the storage buffer, WebGL needs precomputed texture
     const normalizedNode = isWebGPUBackend(backend)
-      ? storageNode.element(idxWithOffset)
+      ? normalizedActivation(storageNode, scalesNode, idxWithOffset)
       : texture((object.userData as UserDataTextured).actTexture).r // TODO: find a way to use activations w/ idx (bufferAttribute/uniformArray) in WebGL
 
     if (!isWebGPUBackend(backend)) {

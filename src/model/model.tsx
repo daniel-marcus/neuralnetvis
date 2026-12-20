@@ -4,6 +4,8 @@ import { useGlobalStore, setStatus, useSceneStore, clearStatus } from "@/store"
 import { freeAllUnusedGpuBuffers } from "./free-gpu-buffers"
 import { loadPretrained } from "./load-pretrained"
 import { isModelCached, removeLegacyCache } from "./model-cache"
+import { canUsePackedWeights } from "./packed/packed"
+import { withPlaceholders } from "./packed/placeholder"
 import { ExtLink } from "@/components/ui-elements/buttons"
 import { useHasLesson } from "@/components/lesson"
 import { useKeyCommand } from "@/utils/key-command"
@@ -95,7 +97,7 @@ async function getPretrained(
     // weights already downloaded: load the full model also for previews
     if (noWeights && !(await isModelCached(modelDef))) {
       const model = safetensors
-        ? await loadTopologyOnly(path) // no weight files for tfjs
+        ? await loadTopologyOnly(modelDef) // no weight files for tfjs
         : await tf.loadLayersModel(path, { streamWeights: true })
       return { model, loadState: "no-weights" }
     }
@@ -149,10 +151,16 @@ function DownloadStatus({ loaded = 0, total, onCancel }: DownloadStatusProps) {
   )
 }
 
-// model with random initial weights
-async function loadTopologyOnly(path: string) {
-  const { modelTopology } = (await (await fetch(path)).json()) as tf.io.ModelJSON
-  return tf.loadLayersModel(tf.io.fromMemory({ modelTopology }))
+// model with random initial weights. 4-bit models: without values for the large ones (float32: LFM2.5 1.4 GB), they
+// are only shown, see hasPlaceholders
+async function loadTopologyOnly({ path, safetensors }: ModelDef) {
+  const { modelTopology } = (await (await fetch(path)).json()) as { modelTopology: object }
+  const withoutValues = safetensors?.is4Bit && canUsePackedWeights()
+  return tf.loadLayersModel(
+    tf.io.fromMemory({
+      modelTopology: withoutValues ? withPlaceholders(modelTopology) : modelTopology,
+    }),
+  )
 }
 
 export function useModelTransition(

@@ -3,6 +3,7 @@ import "@tensorflow/tfjs-backend-webgpu"
 import { skipIdentityTransposes } from "@/model/skip-identity-transposes"
 import { registerPackedKernels } from "@/model/packed/packed"
 import { runChecks, measureSpeed } from "./checks"
+import { runSceneChecks } from "./scene-checks"
 
 // page for checks.ts: buttons, or window.webgpuChecks.run() (run.mts)
 
@@ -23,22 +24,24 @@ async function init() {
 const ready = init()
 
 // parts to run, e.g. only "speed"
-async function run(parts = ["checks", "speed"]) {
+async function run(parts = ["checks", "scene", "speed"]) {
   await ready
   if (tf.getBackend() !== "webgpu") throw new Error("WebGPU not available")
   if (parts.includes("speed")) {
     log("[speed: matrix products of LFM2.5-350M]")
     await measureSpeed(log)
   }
-  if (!parts.includes("checks")) return { passed: 0, failed: [] }
-  const result = await runChecks(log)
-  const { passed, failed } = result
+  const results = []
+  if (parts.includes("checks")) results.push(await runChecks(log))
+  if (parts.includes("scene")) results.push(await runSceneChecks(log))
+  const passed = results.reduce((sum, r) => sum + r.passed, 0)
+  const failed = results.flatMap((r) => r.failed)
   log(
     `== ${passed} passed, ${failed.length} failed${failed.length ? `: ${failed.join(", ")}` : ""}`,
   )
-  return result
+  return { passed, failed }
 }
 
-document.getElementById("run")!.addEventListener("click", () => run(["checks"]))
+document.getElementById("run")!.addEventListener("click", () => run(["checks", "scene"]))
 document.getElementById("speed")!.addEventListener("click", () => run(["speed"]))
 Object.assign(window, { webgpuChecks: { run } })

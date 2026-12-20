@@ -17,6 +17,7 @@ export interface UserDataTextured {
   texWidth: number
   texHeight: number
   bufferOffset: number // start index in the shared activations storage buffer (WebGPU)
+  layerIndex: number // index of the layer's scale, see normalizedActivation in materials.ts
   actTexture: THREE.DataTexture // for WebGL fallback
 }
 
@@ -48,7 +49,7 @@ export const TexturedLayer = memo(function TexturedLayer(props: TexturedLayerPro
 })
 
 function useActivationTexture(layer: TexturedLayerProps) {
-  const { hasColorChannels, channelIdx = 0, storageNode, bufferOffset, numNeurons } = layer
+  const { hasColorChannels, channelIdx = 0, page, scales, bufferOffset, numNeurons } = layer
   const shape = layer.outputShape
   const [, height, width = 1, _channels = 1] = shape
 
@@ -71,8 +72,15 @@ function useActivationTexture(layer: TexturedLayerProps) {
   }, [height, width, channels, isWebGPU])
 
   const material = useMemo(
-    () => getTextureMaterial(hasColorChannels, channelIdx, storageNode, isWebGPU),
-    [hasColorChannels, channelIdx, storageNode, isWebGPU],
+    () =>
+      getTextureMaterial(
+        hasColorChannels,
+        channelIdx,
+        page.storageNode,
+        scales.storageNode,
+        isWebGPU,
+      ),
+    [hasColorChannels, channelIdx, page, scales, isWebGPU],
   )
   useEffect(() => {
     return () => releaseTextureMaterial(material)
@@ -118,9 +126,10 @@ function useActivationTexture(layer: TexturedLayerProps) {
       texWidth: texture.image.width,
       texHeight: texture.image.height,
       bufferOffset: bufferOffset + channelOffset,
+      layerIndex: layer.index,
       actTexture: texture,
     }),
-    [width, height, channels, texture, bufferOffset, channelOffset],
+    [width, height, channels, texture, bufferOffset, channelOffset, layer.index],
   )
 
   const layerActivations = useLayerActivations(layer.index)

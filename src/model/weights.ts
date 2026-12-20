@@ -1,4 +1,5 @@
 import * as tf from "@tensorflow/tfjs"
+import { isPlaceholder } from "./packed/placeholder"
 import type { WeightsBiases } from "./types"
 
 // cache for the last layer only (hovering / selecting neurons of the same layer), weights can be large
@@ -31,6 +32,7 @@ let cachedNeuron:
 
 // weights and bias of a single neuron / filter
 export function getNeuronWeights(layer: tf.layers.Layer, idx: number): NeuronWeights {
+  if (layer.weights.some((w) => isPlaceholder(w.read()))) return {} // preview without weights
   const kernel = layer.weights[0]?.read()
   if (!kernel || kernel.size <= MAX_CACHED_WEIGHTS) {
     const { weights, biases } = getLayerWeights(layer)

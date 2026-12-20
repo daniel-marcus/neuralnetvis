@@ -11,6 +11,10 @@ import { getSeqPosition } from "@/data/next-token"
 import { imageInputRanges } from "@/data/preprocess"
 import { getTokenAttribution } from "./token-attribution"
 import { IncrementalActivations } from "./incremental-activations"
+import { SceneActivations } from "./scene-activations"
+import { freeUnusedGpuBuffers, MAX_UNUSED_BYTES } from "./free-gpu-buffers"
+import { hasPlaceholders } from "./packed/placeholder"
+import { getLayerValues } from "@/neuron-layers/layers"
 import type Backend from "three/src/renderers/common/Backend.js"
 import type { NeuronLayer } from "@/neuron-layers"
 import type { LayerActivations } from "./types"
@@ -39,14 +43,15 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
   const latestSampleIdx = useRef<Sample["index"]>(-1)
   // nextToken: only the new positions of a growing text, undefined: full forward passes
   const incremental = useMemo(
-    () => (model && ds?.task === "nextToken" ? createIncremental(model, layers) : undefined),
-    [model, ds, layers],
+    () =>
+      model && ds?.task === "nextToken" ? createIncremental(model, layers, backend) : undefined,
+    [model, ds, layers, backend],
   )
   useEffect(() => () => incremental?.dispose(), [incremental])
 
   const maybeUpdate = useCallback(
     async (sample?: Sample, focusIdx?: number) => {
-      if (!model || !sample) return
+      if (!model || !sample || hasPlaceholders(model)) return
       latestSampleIdx.current = sample.index
       const trackerKey = `${sample.index}_${adapterVersion}`
 
@@ -60,6 +65,8 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
         typeof focusIdx === "number"
           ? layers.filter((l) => isFocussed(l) && needsUpdate(l))
           : layers.filter(needsUpdate)
+      // all hidden layers are updated together
+      const updatesAll = incremental instanceof SceneActivations
 
       if (!layersToUpdate.length) return
 
@@ -87,13 +94,15 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
         if (!newActivations) return // aborted
         setActivations(newActivations)
         invalidate()
+        freeUnusedGpuBuffers(MAX_UNUSED_BYTES)
         // await new Promise((r) => setTimeout(r, 0)) // yield to avoid blocking
       }
       const dt = performance.now() - t0
       if (isDebug()) console.log(`>> total: ${dt}ms (${layersToUpdate.length})`)
 
       const newUpdated = new Set(updatedLayers)
-      layersToUpdate.forEach((l) => newUpdated.add(l.lid))
+      const updated = updatesAll ? layers : layersToUpdate
+      updated.forEach((l) => newUpdated.add(l.lid))
       updateTracker.current = new Map()
       updateTracker.current.set(trackerKey, newUpdated)
     },
@@ -173,13 +182,13 @@ interface GetActivationsOptions {
   tokenInput?: TokenInput // input layer colors for tokenizer datasets, see getTokenInputColors
   inputRange?: [number, number] // value range of preprocessed images, see imageInputRanges
   shouldAbort?: () => boolean
-  incremental?: IncrementalActivations // nextToken: only the new positions
+  incremental?: Incremental // nextToken: only the new positions
 }
 
 async function getActivations(
   backend: Backend,
   model: tf.LayersModel,
-  layers: NeuronLayer[],
+  requestedLayers: NeuronLayer[],
   sample: Sample,
   {
     isRegression,
@@ -192,14 +201,25 @@ async function getActivations(
   }: GetActivationsOptions,
 ) {
   const tfBackend = tf.getBackend()
-  const outputs = layers.map(({ tfLayer }) => getSingleOutput(tfLayer))
   await tf.ready()
+  const isIncremental = !!incremental && typeof seqPos === "number"
+  const tokens = isIncremental ? Array.from(sample.X.slice(0, seqPos + 1)) : []
+  // SceneActivations: writes the hidden layers into the scene's buffers, here only the output layer is left
+  const isInScene = isIncremental && incremental instanceof SceneActivations
+  const sceneOutput = isInScene ? await incremental.update(tokens, shouldAbort) : undefined
+  if (isInScene && !sceneOutput) return
+  const layers = isInScene
+    ? requestedLayers.filter((l) => l.layerPos === "output")
+    : requestedLayers
+  if (!layers.length) sceneOutput?.dispose()
+  const outputs = layers.map(({ tfLayer }) => getSingleOutput(tfLayer))
   // nextToken: only the new positions. Otherwise a full forward pass that yields to the main thread (rendering,
   // input), see getLayerActivationsAsync
-  const isIncremental = !!incremental && typeof seqPos === "number"
-  const tensors = isIncremental
-    ? incremental.update(Array.from(sample.X.slice(0, seqPos + 1)), outputs)
-    : await getLayerActivationsAsync(model, sample.xTensor, outputs, { shouldAbort })
+  const tensors = sceneOutput
+    ? layers.map(() => sceneOutput)
+    : incremental instanceof IncrementalActivations && isIncremental
+      ? incremental.update(tokens, outputs)
+      : await getLayerActivationsAsync(model, sample.xTensor, outputs, { shouldAbort })
   if (!tensors) return
   const outputPos = isIncremental ? 0 : seqPos // incremental: the output is computed only at seqPos
   const activationTensors = tf.tidy(() =>
@@ -267,8 +287,16 @@ async function getActivations(
   }
 }
 
-function createIncremental(model: tf.LayersModel, layers: NeuronLayer[]) {
+type Incremental = IncrementalActivations | SceneActivations
+
+function createIncremental(
+  model: tf.LayersModel,
+  layers: NeuronLayer[],
+  backend: Backend,
+): Incremental | undefined {
   try {
+    if (isWebGPUBackend(backend) && tf.getBackend() === "webgpu")
+      return new SceneActivations(model, layers, backend)
     return new IncrementalActivations(
       model,
       layers.map(({ tfLayer }) => getSingleOutput(tfLayer)),
@@ -281,7 +309,7 @@ function createIncremental(model: tf.LayersModel, layers: NeuronLayer[]) {
 // WebGPU: buffers exist after the layers have been rendered
 function hasGPUBuffers(backend: Backend, layers: NeuronLayer[]) {
   if (!isWebGPUBackend(backend)) return false
-  return layers.every((l) => !!backend.get(l.activationsBuffer)?.buffer)
+  return layers.every((l) => !!backend.get(l.page.attribute)?.buffer)
 }
 
 interface TokenInput {
@@ -356,7 +384,7 @@ function tryWebGPUUpdate({ backend, tfBackend, normalized, layer }: TryWebGPUUpd
     } catch {
       return false // data not on GPU (e.g. small tensors forwarded to CPU), use CPU fallback
     }
-    const existingGpuBuffer = backend.get(layer.activationsBuffer)?.buffer
+    const existingGpuBuffer = backend.get(layer.page.attribute)?.buffer
     if (newGpuBuffer && existingGpuBuffer) {
       if (isDebug()) console.log("copy GPU buffer")
       const commandEncoder = backend.device.createCommandEncoder()
@@ -389,10 +417,11 @@ interface CPUUpdateProps {
 async function fallbackCPUUpdate({ normalized, layer }: CPUUpdateProps) {
   if (isDebug()) console.log("using fallback")
   const data = (await normalized.data()) as Float32Array
-  layer.activations.set(data)
+  getLayerValues(layer).set(data)
   // storage buffer updated via CPU (only this layer's range of the shared buffer)
-  layer.activationsBuffer.addUpdateRange(layer.bufferOffset, data.length)
-  layer.activationsBuffer.needsUpdate = true
+  const { attribute } = layer.page
+  attribute.addUpdateRange(layer.bufferOffset, data.length)
+  attribute.needsUpdate = true
   for (const meshRef of layer.meshRefs) {
     const userData = meshRef.current?.userData as UserData | undefined
     if (!userData?.instancedActivations) continue

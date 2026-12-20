@@ -73,6 +73,9 @@ interface IncrementalOptions {
   // only the last position of the outputs [1, 1, ...] is needed (text generation): the layers that compute each
   // position on its own before a single output, e.g. the projection to the vocabulary, skip the other positions
   isLastOnly?: boolean
+  // false: the previous positions of the outputs are not kept (only of the model output), use advance() instead of
+  // update(), e.g. if they are already in the buffers of the scene
+  keepRows?: boolean
 }
 
 /**
@@ -89,16 +92,18 @@ export class IncrementalActivations {
   private checkpoint?: TextState
   private order: tf.SymbolicTensor[]
   private isLastOnly: boolean
+  private keepRows: boolean
   private lastOnlyStart?: tf.SymbolicTensor // isLastOnly: only the last position of it is used
   private isDisposed = false
 
   constructor(
     private model: tf.LayersModel,
     private outputs: tf.SymbolicTensor[], // all visualized layers
-    { isLastOnly = false }: IncrementalOptions = {},
+    { isLastOnly = false, keepRows = true }: IncrementalOptions = {},
   ) {
     this.order = getExecutionOrder(isLastOnly ? outputs : model.outputs)
     this.isLastOnly = isLastOnly
+    this.keepRows = keepRows
     if (isLastOnly && outputs.length === 1) this.lastOnlyStart = getPositionwiseStart(outputs[0])
     const unsupported = this.order.find((t) => !isSupported(t))
     if (unsupported) throw new Error(`${unsupported.sourceLayer.getClassName()} not supported`)
@@ -124,13 +129,8 @@ export class IncrementalActivations {
   // undefined if disposed in the meantime (e.g. new model)
   update(tokens: number[], requested: tf.SymbolicTensor[]): tf.Tensor[] | undefined {
     if (this.isDisposed) return
-    const reusable = this.getReusable(tokens)
-    if (!reusable) this.reset()
-    else if (reusable !== this.state) {
-      disposeState(this.state)
-      this.state = copyState(reusable)
-    }
-    const newTokens = tokens.slice(this.state.tokens.length)
+    if (!this.keepRows) throw new Error("keepRows is false: use advance()")
+    const newTokens = this.prepare(tokens)
     if (newTokens.length) this.append(newTokens)
     const seqLen = this.model.inputs[0].shape[1]!
     return tf.tidy(() =>
@@ -143,14 +143,42 @@ export class IncrementalActivations {
     )
   }
 
+  // only the new positions of the outputs [1, T, ...], without the model output. start: the first new position, 0 if
+  // the text started over. No rows if there are no new tokens. output: the model output at the last token [1, 1, ...]
+  // undefined if disposed in the meantime (e.g. new model)
+  advance(tokens: number[]): { start: number; rows: tf.Tensor[]; output: tf.Tensor } | undefined {
+    if (this.isDisposed) return
+    const newTokens = this.prepare(tokens)
+    const start = this.state.tokens.length
+    const rows = newTokens.length ? this.append(newTokens) : []
+    return { start, rows, output: this.state.rows.get(this.model.outputs[0])!.clone() }
+  }
+
+  // the tokens that have to be computed to get from the state to the text
+  private prepare(tokens: number[]) {
+    const reusable = this.getReusable(tokens)
+    if (!reusable) this.reset()
+    else if (reusable !== this.state) {
+      disposeState(this.state)
+      this.state = copyState(reusable)
+    }
+    return tokens.slice(this.state.tokens.length)
+  }
+
   // the model output (vocabulary size)
   private hasLastRowOnly(output: tf.SymbolicTensor) {
     return this.isLastOnly || output === this.model.outputs[0]
   }
 
+  // returns the new rows that are not kept
   private append(newTokens: number[]) {
     const newRows = this.run(newTokens)
+    const notKept: tf.Tensor[] = []
     for (const [i, output] of this.outputs.entries()) {
+      if (!this.keepRows && !this.hasLastRowOnly(output)) {
+        notKept.push(newRows[i])
+        continue
+      }
       const prev = this.state.rows.get(output)
       const rows = tf.tidy(() =>
         this.hasLastRowOnly(output)
@@ -163,6 +191,7 @@ export class IncrementalActivations {
       tf.dispose([prev, newRows[i]].filter((t) => !!t))
     }
     this.state.tokens.push(...newTokens)
+    return notKept
   }
 
   // the outputs at the new positions [1, T, ...], walks the model graph with only the new tokens
