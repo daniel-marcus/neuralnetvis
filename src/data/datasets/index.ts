@@ -12,6 +12,7 @@ import { tweets } from "./tweets"
 import { tinyStories } from "./tinystories"
 import { gpt2 } from "./gpt2"
 import { lfm2 } from "./lfm2"
+import { lfm3 } from "./lfm3"
 import type { DatasetDef } from "@/data/types"
 
 export const datasets: DatasetDef[] = [
@@ -30,4 +31,5 @@ export const datasets: DatasetDef[] = [
   tinyStories,
   gpt2,
   lfm2,
+  lfm3,
 ] as const

@@ -8,8 +8,8 @@ import { TfjsTokenModel } from "@/agent/backends/tfjs"
 import { runAgent } from "@/agent/loop"
 import { createTurn, reduceTurn } from "@/agent/turn"
 import { loadPretrained } from "@/model/load-pretrained"
-import { getCachedFetch, isModelCached } from "@/model/model-cache"
-import { getModelDef, type ModelDef } from "@/model/models"
+import { fetchTokenizer, isModelCached } from "@/model/model-cache"
+import { getModelDef } from "@/model/models"
 import { useGlobalStore } from "@/store"
 import {
   DEFAULT_MODEL,
@@ -138,13 +138,6 @@ async function loadBrowserBackend(
     tokenModel.dispose()
     throw e
   }
-}
-
-async function fetchTokenizer({ path, version, tokenizerUrl }: ModelDef, signal: AbortSignal) {
-  if (!tokenizerUrl)
-    return fetch(new URL("tokenizer.json", new URL(path, location.href)), { signal })
-  const fetchFunc = await getCachedFetch(version, undefined, signal)
-  return fetchFunc(tokenizerUrl)
 }
 
 export function closeSession() {

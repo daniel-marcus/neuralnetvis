@@ -122,7 +122,7 @@ function LodComp(props: LodCompProps) {
 
   const isMultiDim = (props.outputShape[2] ?? 1) > 1
   const { isFocussed, hasFocussed } = useFocussed(props.index)
-  const isTokenInput = useSceneStore((s) => props.layerPos === "input" && !!s.ds?.tokenizer)
+  const isTokenInput = useSceneStore((s) => props.layerPos === "input" && !!s.ds?.tokenizerName)
   const isScrolling = useSceneStore((s) => s.isScrolling)
   const isScreenSm = useIsScreen("sm")
   const alwaysInstanced = props.layerPos === "output" || !isMultiDim || props.numNeurons <= 3072

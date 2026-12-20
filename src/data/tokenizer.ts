@@ -1,3 +1,5 @@
+import { fetchTokenizer } from "@/model/model-cache"
+import { getModelDef } from "@/model/models"
 import type { SupportedTypedArray } from "./types"
 import type { Tokenizer as HFTokenizer } from "@huggingface/tokenizers"
 
@@ -11,12 +13,13 @@ export interface TokenizerType {
   append(text: string, token: number): string // text + token, e.g. a suggested next word
   encodeDict: EncodeDict
   decodeDict: DecodeDict
-  init?: () => Promise<void>
+  init?: (signal?: AbortSignal) => Promise<void> // signal: cancels the download
   normalize: (rawText: string) => string
   // chat models: before the model completes the text, e.g. ends the user's message and starts the answer
   startCompletion?: (text: string) => string
   // chat models: after the model ended the text with <END>, e.g. starts the next message of the user
   endCompletion?: (text: string) => string
+  excludedTokens?: number[] // never used to complete a text, besides <PAD>, <START> and <OOV>
 }
 
 class Tokenizer implements TokenizerType {
@@ -188,11 +191,18 @@ class HuggingFaceTokenizer extends Tokenizer {
     return rawText.replaceAll("\r\n", "\n")
   }
 
+  protected fetchJson(signal?: AbortSignal): Promise<Response> {
+    return fetch(this.path, { signal })
+  }
+
   // the vocabulary incl. special tokens
-  protected async load() {
+  protected async load(signal?: AbortSignal) {
     const [{ Tokenizer: HFTokenizer }, tokenizerJson] = await Promise.all([
       import("@huggingface/tokenizers"),
-      fetch(this.path).then((res) => res.json()),
+      this.fetchJson(signal).then((res) => {
+        if (!res.ok) throw new Error(`can't load the tokenizer (status ${res.status})`)
+        return res.json()
+      }),
     ])
     this.hfTokenizer = new HFTokenizer(tokenizerJson, {})
     return Object.fromEntries(this.hfTokenizer.get_vocab(true)) as EncodeDict
@@ -216,38 +226,35 @@ class Gpt2Tokenizer extends HuggingFaceTokenizer {
   protected path = "/models/gpt2/tokenizer.json"
 }
 
-// Chat models with the ChatML template (LFM2.5, see ml-notebooks/lfm2.py). The text area shows the conversation
-// as plain text: the user's first message, then the answer after ANSWER_MARK, the next message after MESSAGE_MARK
-// etc. encode() builds the template, as chat_template.jinja (without system prompt and tools):
+// Chat models with the ChatML template (LFM). The text area shows the conversation as plain text: the user's first
+// message, then the answer after ANSWER_MARK, the next message after MESSAGE_MARK etc. encode() builds the template, as
+// chat_template.jinja (without system prompt and tools):
 // <|startoftext|><|im_start|>user\n{message}<|im_end|>\n<|im_start|>assistant\n{answer}<|im_end|>\n<|im_start|>user\n...
 // The model ends its answers with <|im_end|> (<END>), padding: <|pad|>
-class Lfm2ChatTokenizer extends HuggingFaceTokenizer {
-  protected path = "/models/lfm2.5-350m/tokenizer.json"
-  private static readonly ANSWER_MARK = "\n\n🤖 "
-  private static readonly MESSAGE_MARK = "\n\n👤 "
-  private static readonly START = "<|startoftext|><|im_start|>user\n"
-  private static readonly ANSWER = "<|im_end|>\n<|im_start|>assistant\n"
-  private static readonly MESSAGE = "<|im_end|>\n<|im_start|>user\n"
-  private static readonly VOCAB_SIZE = 65536 // embedding rows of the model: unused ids after the 64402 tokens
+const ANSWER_MARK = "\n\n🤖 "
+const MESSAGE_MARK = "\n\n👤 "
+const CHAT_START = "<|startoftext|><|im_start|>user\n"
+const CHAT_MESSAGE = "<|im_end|>\n<|im_start|>user\n"
+
+abstract class ChatTokenizer extends HuggingFaceTokenizer {
+  protected answerStart = "<|im_end|>\n<|im_start|>assistant\n"
+  protected abstract vocabSize: number // embedding rows of the model, can be more than the tokens
   private padToken = 0
 
-  async init() {
-    const vocab = await this.load()
+  async init(signal?: AbortSignal) {
+    const vocab = await this.load(signal)
     this.padToken = vocab["<|pad|>"]
     const [start, end] = [vocab["<|startoftext|>"], vocab["<|im_end|>"]]
     this.encodeDict = { ...vocab, "<PAD>": this.padToken, "<START>": start, "<END>": end }
     // the output layer has a neuron for every embedding row, see getVocabulary in dataset.ts
-    const unused = Array.from({ length: Lfm2ChatTokenizer.VOCAB_SIZE }, (_, id) => [id, ""])
+    const unused = Array.from({ length: this.vocabSize }, (_, id) => [id, ""])
     this.decodeDict = { ...Object.fromEntries(unused), ...this._reverse(vocab) }
   }
 
   public encode(rawText: string, length?: number): Int32Array {
-    const { START, ANSWER, MESSAGE, ANSWER_MARK, MESSAGE_MARK } = Lfm2ChatTokenizer
-    const chat = this.normalize(rawText)
-      .replaceAll(ANSWER_MARK, ANSWER)
-      .replaceAll(MESSAGE_MARK, MESSAGE)
     // special tokens in the text (e.g. <|im_end|>) are encoded as such
-    const ids = this.hfTokenizer?.encode(START + chat, { add_special_tokens: false }).ids ?? []
+    const prompt = this.toPrompt(rawText)
+    const ids = this.hfTokenizer?.encode(prompt, { add_special_tokens: false }).ids ?? []
     const encoded = new Int32Array(length ?? ids.length).fill(this.padToken)
     encoded.set(ids.slice(0, encoded.length))
     return encoded
@@ -258,27 +265,60 @@ class Lfm2ChatTokenizer extends HuggingFaceTokenizer {
   }
 
   public decodeText(tokens: ArrayLike<number>): string {
-    const { START, ANSWER, MESSAGE, ANSWER_MARK, MESSAGE_MARK } = Lfm2ChatTokenizer
-    const chat = this.decodeIds(Array.from(tokens).filter((t) => t !== this.padToken))
-    return (chat.startsWith(START) ? chat.slice(START.length) : chat)
-      .replaceAll(ANSWER, ANSWER_MARK)
-      .replaceAll(MESSAGE, MESSAGE_MARK)
+    return this.fromPrompt(this.decodeIds(Array.from(tokens).filter((t) => t !== this.padToken)))
   }
 
   public append(text: string, token: number): string {
     return text + this.decode(token)
   }
 
+  // the conversation of the text area in the chat template
+  public toPrompt(text: string): string {
+    const chat = this.normalize(text)
+      .replaceAll(ANSWER_MARK, this.answerStart)
+      .replaceAll(MESSAGE_MARK, CHAT_MESSAGE)
+    return CHAT_START + chat
+  }
+
+  public fromPrompt(prompt: string): string {
+    return (prompt.startsWith(CHAT_START) ? prompt.slice(CHAT_START.length) : prompt)
+      .replaceAll(this.answerStart, ANSWER_MARK)
+      .replaceAll(CHAT_MESSAGE, MESSAGE_MARK)
+  }
+
   // the answer to the user's last message (or the rest of an unfinished answer)
   public startCompletion(text: string): string {
-    const { ANSWER_MARK, MESSAGE_MARK } = Lfm2ChatTokenizer
     const isAnswer = text.lastIndexOf(ANSWER_MARK) > text.lastIndexOf(MESSAGE_MARK)
     return isAnswer ? text : text.trimEnd() + ANSWER_MARK
   }
 
   // ready for the next message
   public endCompletion(text: string): string {
-    return text.trimEnd() + Lfm2ChatTokenizer.MESSAGE_MARK
+    return text.trimEnd() + MESSAGE_MARK
+  }
+}
+
+// see ml-notebooks/lfm2.py
+class Lfm2ChatTokenizer extends ChatTokenizer {
+  protected path = "/models/lfm2.5-350m/tokenizer.json"
+  protected vocabSize = 65536 // 64402 tokens
+}
+
+// Answers without thinking: it would often take all of the 256 tokens before the answer starts. An empty thinking part
+// is how the model's template shows the earlier answers of a chat
+class Lfm3ChatTokenizer extends ChatTokenizer {
+  protected answerStart = "<|im_end|>\n<|im_start|>assistant\n<think></think>"
+  protected vocabSize = 128000
+  public excludedTokens: number[] = []
+
+  async init(signal?: AbortSignal) {
+    await super.init(signal)
+    this.excludedTokens = ["<think>", "</think>"].map((t) => this.encodeDict[t])
+  }
+
+  // not in the repo (17.9 MB)
+  protected fetchJson(signal?: AbortSignal) {
+    return fetchTokenizer(getModelDef("lfm3-1.7b")!, signal)
   }
 }
 
@@ -299,6 +339,7 @@ export const tokenizers = {
   TinyStoriesTokenizer,
   Gpt2Tokenizer,
   Lfm2ChatTokenizer,
+  Lfm3ChatTokenizer,
   ShakespeareTokenizer,
 } as const
 

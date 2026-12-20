@@ -8,8 +8,9 @@ import type { NeuronLayer } from "@/neuron-layers"
 
 const FLOAT_BYTES = Float32Array.BYTES_PER_ELEMENT
 // long texts in chunks: less memory (the new positions of all layers exist at the same time), and the page can
-// render in between
-const CHUNK_SIZE = 64
+// render in between. Smaller ones for large models (LFM3: 28 positions)
+const MAX_CHUNK_SIZE = 64
+const MAX_CHUNK_BYTES = 128e6 // of the hidden layers
 
 /**
  * Token models with WebGPU: computes the new positions of a growing text and writes only these into the buffers of the
@@ -19,6 +20,7 @@ const CHUNK_SIZE = 64
  */
 export class SceneActivations {
   private incremental: IncrementalActivations
+  private chunkSize: number
   private hiddenLayers: NeuronLayer[]
   private sums?: tf.Tensor1D // absolute values of the text so far, per hidden layer
   private numWritten = 0 // positions in the buffers that are not zero
@@ -34,6 +36,9 @@ export class SceneActivations {
     this.hiddenLayers = layers.filter((l) => l.layerPos === "hidden")
     const outputs = this.hiddenLayers.map(({ tfLayer }) => getSingleOutput(tfLayer))
     if (outputs.some((o) => o.shape.length !== 3)) throw new Error("not a sequence model")
+    const unitsPerPosition = outputs.reduce((sum, o) => sum + o.shape[2]!, 0)
+    const maxPositions = Math.floor(MAX_CHUNK_BYTES / (unitsPerPosition * FLOAT_BYTES))
+    this.chunkSize = Math.min(Math.max(maxPositions, 1), MAX_CHUNK_SIZE)
     const modelOutput = model.outputs[0]
     this.incremental = new IncrementalActivations(model, [...outputs, modelOutput], {
       keepRows: false,
@@ -48,7 +53,7 @@ export class SceneActivations {
     this.buffers = buffers
     let end = this.incremental.countCached(tokens)
     for (;;) {
-      end = Math.min(end + CHUNK_SIZE, tokens.length)
+      end = Math.min(end + this.chunkSize, tokens.length)
       const result = this.incremental.advance(tokens.slice(0, end))
       if (!result) return
       const { start, rows, output } = result

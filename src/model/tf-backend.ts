@@ -40,7 +40,11 @@ export async function setBackend(
   const success = getAvailableBackends().includes(backend)
     ? await tf.setBackend(backend)
     : await tf.setBackend(fallback)
-  if (!success) console.warn(`Failed to set backend: ${backend}`)
+  if (!success) {
+    console.warn(`Failed to set backend: ${backend}`)
+    // e.g. no GPU adapter: initializes the next best one, until then getBackend() would return the failed one
+    await tf.ready()
+  }
   return success
 }
 

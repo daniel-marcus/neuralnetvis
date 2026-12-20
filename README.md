@@ -36,6 +36,7 @@ The app comes with a pretrained model for each of the above-mentioned datasets. 
 - [TinyStories-3M](https://huggingface.co/roneneldan/TinyStories-3M): GPT-Neo model trained on TinyStories, converted with a smaller vocabulary (10,247 tokens)
 - [GPT-2](https://huggingface.co/openai-community/gpt2): OpenAI's GPT-2 small (124M parameters) for next token prediction on any text you type (no dataset). The weights (548 MB) are loaded from Hugging Face (`model.safetensors`) and mapped to the tfjs model in the browser
 - [LFM2.5-350M](https://huggingface.co/LiquidAI/LFM2.5-350M): Liquid AI's small chat model (354M parameters, short convolutions and grouped query attention) for chats in the text area (no dataset). The [4-bit weights](https://huggingface.co/LiquidAI/LFM2.5-350M-MLX-4bit) (222 MB, MLX format) are loaded from Hugging Face, mapped to the tfjs model in the browser and stay 4-bit on the GPU (custom WebGPU kernels, see `src/model/packed`; [LFM Open License](https://huggingface.co/LiquidAI/LFM2.5-350M/blob/main/LICENSE))
+- [LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B): a larger model of the same family (1.7B parameters), also for chats in the text area, where it answers without thinking first. Needs WebGPU: the [4-bit weights](https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit) and the tokenizer (991 MB) are loaded from Hugging Face. Takes about 1.4 GB of GPU memory, up to 2.7 GB with the hidden layers, which is freed when the project is closed
 
 ### Model Import (experimental)
 

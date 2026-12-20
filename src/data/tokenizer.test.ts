@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeAll } from "vitest"
 import { tokenizers } from "./tokenizer"
 import { fetchMultipleNpzWithProgress } from "./npy-loader"
+import { lfm3Format } from "@/agent/backends/lfm3-template"
+import type { Message } from "@/agent/types"
 
 describe("IMDBTokenizer", () => {
   const tokenizer = new tokenizers.IMDbTokenizer()
@@ -262,5 +264,28 @@ describe("Lfm2ChatTokenizer", () => {
   it("should have a label for every output of the model (65536 embedding rows)", () => {
     expect(Object.keys(tokenizer.decodeDict)).toHaveLength(65536)
     expect(tokenizer.decodeDict[65535]).toBe("")
+  })
+})
+
+// tokenizer.json is not in the repo (17.9 MB): only the chat template
+describe("Lfm3ChatTokenizer", () => {
+  const tokenizer = new tokenizers.Lfm3ChatTokenizer()
+  const { renderSystem, renderMessage, answerStart } = lfm3Format
+
+  it("toPrompt should give the chat template, with an empty thinking part in each answer", () => {
+    // renderMessage is checked against the reference of the original template, see lfm3.test.ts
+    const messages: Message[] = [
+      { role: "user", content: "Hi, I'm Anna." },
+      { role: "assistant", content: "Nice to meet you, Anna!" },
+      { role: "user", content: "Schreib ein Haiku." },
+    ]
+    const prompt = renderSystem() + messages.map((m) => renderMessage(m, false)).join("")
+    const text = "Hi, I'm Anna.\n\n🤖 Nice to meet you, Anna!\n\n👤 Schreib ein Haiku.\n\n🤖 "
+    expect(tokenizer.toPrompt(text)).toBe(prompt + answerStart + "</think>")
+    expect(tokenizer.fromPrompt(tokenizer.toPrompt(text))).toBe(text)
+  })
+
+  it("toPrompt should leave an unfinished message open", () => {
+    expect(tokenizer.toPrompt("Hi")).toBe("<|startoftext|><|im_start|>user\nHi")
   })
 })

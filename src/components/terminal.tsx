@@ -6,6 +6,7 @@ import { dummySceneStore, useCurrScene, useGlobalStore } from "@/store"
 import { datasets } from "@/data/datasets"
 import { getDsPath } from "@/data/dataset"
 import { metadata } from "@/app/metadata"
+import { isModelSupported } from "@/model/load-pretrained"
 import { isEditable } from "@/utils/key-command"
 import { PromptInput, Screen, Spinner, useAutoScroll, useFrame, type Completion } from "./tui"
 import type { ReactNode, RefObject } from "react"
@@ -433,8 +434,11 @@ const Link = ({ href }: { href: string }) => (
 
 function RunProgress({ slug, onReady }: { slug: string; onReady: () => void }) {
   const scene = useGlobalStore((s) => s.scene)
+  const backendReady = useGlobalStore((s) => s.backendReady)
   const hasModel = useCurrScene((s) => !!s.model)
-  const isReady = scene !== dummySceneStore && hasModel
+  const modelDef = useCurrScene((s) => s.ds?.model)
+  const isUnsupported = backendReady && !!modelDef && !isModelSupported(modelDef) // the scene shows a hint
+  const isReady = scene !== dummySceneStore && (hasModel || isUnsupported)
   const percent = useGlobalStore((s) => s.status.getPercent())
   const frame = useFrame(!isReady)
   useEffect(() => {

@@ -1,5 +1,6 @@
-import { useHasFocussed, useSceneStore } from "@/store"
+import { useGlobalStore, useHasFocussed, useSceneStore } from "@/store"
 import { Button, Select } from "@/components/ui-elements"
+import { isModelSupported } from "@/model/load-pretrained"
 import type { Dataset } from "@/data"
 import type { View } from "@/store/view"
 
@@ -33,7 +34,15 @@ export function LoadWeightsButton() {
   const shouldLoadWeights = useSceneStore((s) => s.shouldLoadWeights)
   const loadState = useSceneStore((s) => s.modelLoadState)
   const setLoadWeights = useSceneStore((s) => s.setLoadWeights)
+  const backendReady = useGlobalStore((s) => s.backendReady)
   if (!ds || !ds.model) return null
+  if (backendReady && !isModelSupported(ds.model)) {
+    return (
+      <span className="text-accent">
+        {ds.model.name ?? ds.name} needs WebGPU, which is not available in this browser
+      </span>
+    )
+  }
   const isPreview = ds.model.lazyLoadWeights && loadState === "no-weights"
   if (!isPreview || shouldLoadWeights) return null
   return (

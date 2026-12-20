@@ -27,6 +27,15 @@ export const TextArea = ({ title = "" }) => {
   )
   useEffect(() => () => updateSample.cancel(), [updateSample])
 
+  // text that was typed before the tokenizer was there (if it's loaded with the model weights)
+  const hasTokenizer = !!ds?.tokenizer
+  const hadTokenizer = useRef(hasTokenizer)
+  useEffect(() => {
+    if (!hasTokenizer || hadTokenizer.current) return
+    hadTokenizer.current = true
+    if (text) updateSample(text)
+  }, [hasTokenizer, text, updateSample])
+
   // show text of the selected dataset sample (editable); custom samples have no sampleIdx
   const dsSample =
     sample && sampleIdx !== undefined && sample.index === sampleIdx ? sample : undefined
@@ -245,10 +254,12 @@ function useAutocomplete(
       usedProbs.current = probs
       const { "<PAD>": pad, "<START>": start, "<OOV>": oov, "<END>": end } = tokenizer.encodeDict
       const token = sampleNextToken(probs, {
-        temperature: AUTOCOMPLETE_TEMPERATURE,
+        temperature: ds.temperature ?? AUTOCOMPLETE_TEMPERATURE,
         topP: AUTOCOMPLETE_TOP_P,
         // <END> can be the same token as <PAD> and <START> (TinyStories: <|endoftext|>)
-        excludedTokens: [pad, start, oov].filter((t) => t !== undefined && t !== end),
+        excludedTokens: [pad, start, oov, ...(tokenizer.excludedTokens ?? [])].filter(
+          (t) => t !== undefined && t !== end,
+        ),
       })
       const seqLen = ds.inputDims[0]
       const seqPos = getSeqPosition(tokenizer.encode(latest.current.text, seqLen), tokenizer)

@@ -109,14 +109,13 @@ export async function getDsFromDef(
   const test = (await getData<StoreMeta>(key, "meta", "test")) ?? newStoreMeta("test")
   const storeBatchSize = dsDef.storeBatchSize || DEFAULT_STORE_BATCH_SIZE
   const preprocess = getPreprocessFunc(dsDef)
-  const tokenizer = await getTokenizer(dsDef)
   const ds: Dataset = {
     ...dsDef,
-    ...(dsDef.task === "nextToken" && tokenizer && { outputLabels: getVocabulary(tokenizer) }),
+    // a large one (not in the repo) is loaded with the model weights, see useModelCreate
+    ...(!dsDef.model?.tokenizerUrl && (await loadTokenizer(dsDef))),
     train,
     test,
     preprocess,
-    tokenizer,
     storeBatchSize,
     loaded: newMeta?.loaded ?? existingMeta?.loaded ?? "preview",
   }
@@ -130,13 +129,20 @@ function getPreprocessFunc(dsDef: DatasetDef | DatasetMeta) {
   return ((inp) => func(inp, dsDef.inputDims)) as PreprocessFunc
 }
 
-async function getTokenizer(dsDef: DatasetDef | DatasetMeta) {
+// the tokenizer of a dataset, nextToken: with its vocabulary as labels
+export async function loadTokenizer(
+  dsDef: DatasetDef | DatasetMeta,
+  signal?: AbortSignal,
+): Promise<Partial<Dataset>> {
   const tokenizerName = dsDef.tokenizerName
-  if (!tokenizerName) return
+  if (!tokenizerName) return {}
   const Tokenizer = tokenizers[tokenizerName]
   const tokenizer = new Tokenizer() as TokenizerType
-  if (tokenizer.init) await tokenizer.init()
-  return tokenizer
+  if (tokenizer.init) await tokenizer.init(signal)
+  return {
+    tokenizer,
+    ...(dsDef.task === "nextToken" && { outputLabels: getVocabulary(tokenizer) }),
+  }
 }
 
 // nextToken: one output neuron per token

@@ -15,13 +15,17 @@ interface LoadOptions {
   onInit?: () => void // downloaded, the model is built next
 }
 
+// false: the weights would need too much memory without WebGPU
+export const isModelSupported = ({ safetensors }: ModelDef) =>
+  !safetensors?.needsWebGPU || canUsePackedWeights()
+
 // pretrained model with weights (from the cache if already downloaded)
 export async function loadPretrained(
   modelDef: ModelDef,
   { signal, onProgress, onInit }: LoadOptions = {},
 ) {
   const { path, version, safetensors } = modelDef
-  if (safetensors?.needsWebGPU && !canUsePackedWeights()) {
+  if (!isModelSupported(modelDef)) {
     throw new Error(`${modelDef.name ?? modelDef.key} needs WebGPU`) // before the download
   }
   const time = getTimer()

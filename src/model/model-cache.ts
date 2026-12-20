@@ -56,6 +56,17 @@ export async function getCachedFetch(
   }
 }
 
+// tokenizer.json, from the cache if it's not in the repo
+export async function fetchTokenizer(
+  { path, version, tokenizerUrl }: ModelDef,
+  signal?: AbortSignal,
+) {
+  if (!tokenizerUrl)
+    return fetch(new URL("tokenizer.json", new URL(path, location.href)), { signal })
+  const fetchFunc = await getCachedFetch(version, undefined, signal)
+  return fetchFunc(tokenizerUrl)
+}
+
 const sum = (bytes: Record<string, number>) => Object.values(bytes).reduce((a, b) => a + b, 0)
 
 // all files of the model in the cache (model.json + all weight files, the tokenizer if it's not in the repo)

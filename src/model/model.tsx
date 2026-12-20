@@ -1,14 +1,15 @@
-import { useEffect, useCallback, useTransition, useState, useRef } from "react"
+import { useEffect, useCallback, useContext, useTransition, useState, useRef } from "react"
 import * as tf from "@tensorflow/tfjs"
-import { useGlobalStore, setStatus, useSceneStore, clearStatus } from "@/store"
+import { SceneContext, useGlobalStore, setStatus, useSceneStore, clearStatus } from "@/store"
 import { freeAllUnusedGpuBuffers } from "./free-gpu-buffers"
-import { loadPretrained } from "./load-pretrained"
+import { isModelSupported, loadPretrained } from "./load-pretrained"
 import { isModelCached, removeLegacyCache } from "./model-cache"
 import { canUsePackedWeights } from "./packed/packed"
 import { withPlaceholders } from "./packed/placeholder"
 import { ExtLink } from "@/components/ui-elements/buttons"
 import { useHasLesson } from "@/components/lesson"
 import { useKeyCommand } from "@/utils/key-command"
+import { loadTokenizer } from "@/data/dataset"
 import { getLayerDef, layerDefMap } from "./layers"
 import type { Dataset, DatasetDef } from "@/data"
 import type { LayerConfigArray, LayerConfigMap } from "@/model/layers/types"
@@ -17,7 +18,7 @@ import type { ModelDef } from "./models"
 
 export function useModel(ds?: Dataset) {
   const model = useModelCreate(ds)
-  useModelDispose(model)
+  useModelDispose(model, ds?.model?.unloadOnClose)
   useModelCompile(model, ds)
   useKeyCommand("m", showModelStatus)
   return model
@@ -30,6 +31,7 @@ const defaultConfigs: LayerConfigArray = [
 
 function useModelCreate(ds?: Dataset) {
   // const isPreview = false // useSceneStore((s) => !s.isActive)
+  const store = useContext(SceneContext)
   const model = useSceneStore((s) => s.model)
   const _setModel = useSceneStore((s) => s._setModel)
   const [setModel] = useModelTransition(_setModel)
@@ -37,47 +39,73 @@ function useModelCreate(ds?: Dataset) {
   const shouldLoadWeights = useSceneStore((s) => s.shouldLoadWeights)
   const setLoadWeights = useSceneStore((s) => s.setLoadWeights)
   const configs = useSceneStore((s) => s.layerConfigs)
-  const cancelledDsKey = useRef<string>(undefined) // weights download cancelled: keep the preview model
+  const unloadOnClose = !!ds?.model?.unloadOnClose
+  const isClosed = useSceneStore((s) => !s.isActive) && unloadOnClose // other models: the same as if open
+  const previewDsKey = useRef<string>(undefined) // the last created model is the preview of this dataset
+  const lastLoading = useRef<AbortController>(undefined)
   useEffect(() => {
     async function loadModel() {
       if (!ds || !backendReady) return
-      const scene = useGlobalStore.getState().scene
+      const scene = store ?? useGlobalStore.getState().scene
       if (scene.getState().skipModelCreate) {
         scene.setState({ skipModelCreate: false })
-        return
+        if (!isClosed) return
       }
-
-      const getNewModel = () => createModel(ds, configs ?? defaultConfigs)
+      // closed or opened again in the meantime. Other models continue: the effect also runs again for updated
+      // metadata (skipModelCreate)
+      if (unloadOnClose) lastLoading.current?.abort()
+      if (isClosed && shouldLoadWeights) return setLoadWeights(false) // runs again
 
       if (ds.model && !configs) {
-        const noWeights = ds.model.lazyLoadWeights && !shouldLoadWeights
-        const isCancelled = cancelledDsKey.current === ds.key
-        cancelledDsKey.current = undefined
-        if (noWeights && isCancelled) return // the preview model is still there
-        // only by the cancel button: the effect also runs again for updated metadata (skipModelCreate)
+        if (!isModelSupported(ds.model)) return // see LoadWeightsButton
         const controller = new AbortController()
+        lastLoading.current = controller
         const onCancel = () => {
           controller.abort()
-          cancelledDsKey.current = ds.key
           setLoadWeights(false)
         }
         const { signal } = controller
-        const pt = await getPretrained(ds.model, noWeights, { signal, onCancel })
-        if (signal.aborted) return pt.model?.dispose()
+        // weights already downloaded: load the full model also for previews
+        const isPreview =
+          isClosed ||
+          (ds.model.lazyLoadWeights && !shouldLoadWeights && !(await isModelCached(ds.model)))
+        if (signal.aborted) return
+        if (isPreview && previewDsKey.current === ds.key) return // still there, e.g. download cancelled
+        const pt = await getPretrained(ds, isPreview, { signal, onCancel })
+        if (signal.aborted) {
+          pt.model?.dispose()
+          return freeAllUnusedGpuBuffers()
+        }
+        if (pt.tokenizer) scene.setState({ ds: { ...ds, ...pt.tokenizer }, skipModelCreate: true })
+        previewDsKey.current = pt.loadState === "no-weights" ? ds.key : undefined
         setModel(pt.model, pt.loadState, true)
       } else {
-        const _model = getNewModel()
-        setModel(_model, "full", true)
+        previewDsKey.current = undefined
+        setModel(createModel(ds, configs ?? defaultConfigs), "full", true)
       }
     }
     loadModel()
-  }, [backendReady, ds, configs, setModel, setLoadWeights, shouldLoadWeights])
+  }, [
+    backendReady,
+    ds,
+    configs,
+    setModel,
+    setLoadWeights,
+    shouldLoadWeights,
+    store,
+    unloadOnClose,
+    isClosed,
+  ])
+  useEffect(() => {
+    if (unloadOnClose) return () => lastLoading.current?.abort()
+  }, [unloadOnClose])
   return model
 }
 
 type GetPretrainedModelResult = {
   model?: tf.LayersModel
   loadState: ModelLoadState
+  tokenizer?: Partial<Dataset> // if it's loaded with the weights, see getDsFromDef
 }
 
 interface DownloadOptions {
@@ -86,16 +114,16 @@ interface DownloadOptions {
 }
 
 async function getPretrained(
-  modelDef: ModelDef,
-  noWeights?: boolean,
+  ds: Dataset,
+  isPreview?: boolean,
   { signal, onCancel }: DownloadOptions = {},
 ): Promise<GetPretrainedModelResult> {
-  const { path, safetensors } = modelDef
+  const modelDef = ds.model!
+  const { path, safetensors, tokenizerUrl } = modelDef
   removeLegacyCache()
   let statusId: string | undefined
   try {
-    // weights already downloaded: load the full model also for previews
-    if (noWeights && !(await isModelCached(modelDef))) {
+    if (isPreview) {
       const model = safetensors
         ? await loadTopologyOnly(modelDef) // no weight files for tfjs
         : await tf.loadLayersModel(path, { streamWeights: true })
@@ -107,6 +135,9 @@ async function getPretrained(
     }
     const id = setStatus(<DownloadStatus onCancel={onCancel && cancel} />, 0)
     statusId = id
+    const tokenizerPromise =
+      tokenizerUrl && !ds.tokenizer ? loadTokenizer(ds, signal) : Promise.resolve(undefined)
+    tokenizerPromise.catch(() => {}) // handled below, if the model doesn't fail first
     const model = await loadPretrained(modelDef, {
       signal,
       onProgress: (loaded, total) =>
@@ -117,8 +148,15 @@ async function getPretrained(
         ),
       onInit: () => setStatus(`Initializing model ...`, -1, { id }),
     })
-    clearStatus(id)
-    return { model, loadState: "full" }
+    try {
+      const tokenizer = await tokenizerPromise
+      clearStatus(id)
+      return { model, loadState: "full", tokenizer }
+    } catch (e) {
+      model.dispose()
+      freeAllUnusedGpuBuffers()
+      throw e
+    }
   } catch (e) {
     if (statusId) clearStatus(statusId)
     if (!signal?.aborted) console.warn("Failed to load pretrained model from", path, e)
@@ -207,7 +245,8 @@ export function useModelTransition(
 
 const MODEL_STATUS_ID = "model_status"
 
-function useModelDispose(model?: tf.LayersModel) {
+// freeGpuMemory: tfjs would keep the buffers of the weights
+function useModelDispose(model?: tf.LayersModel, freeGpuMemory?: boolean) {
   useEffect(() => {
     // dispose model on unmount
     if (!model) return
@@ -216,14 +255,15 @@ function useModelDispose(model?: tf.LayersModel) {
         clearStatus(MODEL_STATUS_ID)
         model.dispose()
         manuallyDisposeUnusedTensors(model)
+        if (freeGpuMemory) freeAllUnusedGpuBuffers()
       } catch (e) {
         console.warn(e)
       }
     }
-  }, [model])
+  }, [model, freeGpuMemory])
 }
 
-// The tile keeps its model for the preview, but not the buffers of previous computations (tfjs never frees them)
+// The tile keeps its model for the preview (except with unloadOnClose), but not the buffers of previous computations (tfjs never frees them)
 export function useFreeGpuMemory(isActive: boolean) {
   useEffect(() => {
     if (!isActive) return
