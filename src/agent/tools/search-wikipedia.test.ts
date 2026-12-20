@@ -15,8 +15,11 @@ const stubPages = (pages?: Page[]) =>
     vi.fn(async () => Response.json(pages ? { query: { pages } } : { batchcomplete: true })),
   )
 
-const search = async (query: string) =>
-  ((await searchWikipedia.run({ query })) as { results: { title: string; text: string }[] }).results
+const search = async (query: string, lang?: string) =>
+  ((await searchWikipedia.run({ query, lang })) as { results: { title: string; text: string }[] })
+    .results
+
+const requestedHost = () => new URL(vi.mocked(fetch).mock.calls[0][0] as string).host
 
 it("returns the articles, best match first", async () => {
   stubPages([
@@ -50,4 +53,23 @@ it("throws without a query or results", async () => {
   await expect(searchWikipedia.run({})).rejects.toThrow("query is missing")
   expect(fetch).not.toHaveBeenCalled()
   await expect(search("zzqxv")).rejects.toThrow("no article found for: zzqxv")
+})
+
+it("searches the English Wikipedia unless another language is given", async () => {
+  stubPages([{ index: 1, title: "A" }])
+  await search("a")
+  expect(requestedHost()).toBe("en.wikipedia.org")
+  vi.mocked(fetch).mockClear()
+  await search("a", "")
+  expect(requestedHost()).toBe("en.wikipedia.org")
+  vi.mocked(fetch).mockClear()
+  await search("a", " DE ")
+  expect(requestedHost()).toBe("de.wikipedia.org")
+})
+
+it("rejects invalid language codes", async () => {
+  stubPages([{ index: 1, title: "A" }])
+  await expect(search("a", "evil.com/x?")).rejects.toThrow("unknown language: evil.com/x?")
+  await expect(search("a", "e n")).rejects.toThrow("unknown language: e n")
+  expect(fetch).not.toHaveBeenCalled()
 })
