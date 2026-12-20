@@ -207,8 +207,8 @@ importers:
         specifier: ^0.4.1675469240
         version: 0.4.1675469240
       '@mediapipe/tasks-vision':
-        specifier: 1.4.0
-        version: 1.4.0
+        specifier: 1.5.0
+        version: 1.5.0
       '@pydantic/monty':
         specifier: 1.7.0
         version: 1.7.0
@@ -319,8 +319,8 @@ importers:
         specifier: ^0.187.0
         version: 0.187.0
       commit-and-tag-version:
-        specifier: ^13.6.0
-        version: 13.6.0(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.5)
+        specifier: ^13.6.1
+        version: 13.6.1(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.5)
       fake-indexeddb:
         specifier: ^6.2.9
         version: 6.2.9
@@ -426,18 +426,6 @@ packages:
 
   '@bytecodealliance/preview2-shim@0.31.1':
     resolution: {integrity: sha512-uDVB/IhExDW70TquqVx2l2Q5uwwpH7r5M2ltYccux+0YxXBm4TvqyNHTyYxcoLBsoAar28o7uZSj7GOKVx9uvA==}
-
-  '@conventional-changelog/git-client@3.1.0':
-    resolution: {integrity: sha512-Tqa/gHco2WJWa740NRjOrfKVvzIqxkZpecb8bemaQ8sKM5PXb1UK4uTyTb/1wIqNuOVaDOFxyBdhTIQZn6gdjQ==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      conventional-commits-filter: ^6.0.1
-      conventional-commits-parser: ^7.0.1
-    peerDependenciesMeta:
-      conventional-commits-filter:
-        optional: true
-      conventional-commits-parser:
-        optional: true
 
   '@conventional-changelog/git-client@3.2.0':
     resolution: {integrity: sha512-sD/E0vzpkoDz/dqM1Hhv0ihC4KBw6RXjefeO8SG1XrX+wGkMxe1pKeedkKDPCtr2JjuhbuS9aJNgOvnT8hbeBw==}
@@ -771,8 +759,8 @@ packages:
   '@mediapipe/tasks-vision@0.10.17':
     resolution: {integrity: sha512-CZWV/q6TTe8ta61cZXjfnnHsfWIdFhms03M9T7Cnd5y2mdpylJM0rF1qRq+wsQVRMLz1OYPVEBU9ph2Bx8cxrg==}
 
-  '@mediapipe/tasks-vision@1.4.0':
-    resolution: {integrity: sha512-XWynWyK9Zv9b7EjFt9gIRLe9GYUubpi0r7y8Tsr/4uoharaPxG1SpntU8l0XT47QenylzuvXnjQBzgnuAamc/g==}
+  '@mediapipe/tasks-vision@1.5.0':
+    resolution: {integrity: sha512-xO/MMBsBGxJAdFMWOh4B95tPC4sP1p7qIYL3M3Is69r/h7/Vc0dfYAj4+MQRXQDG8TwwPzflgldiH/2FGrX6EQ==}
 
   '@monogrid/gainmap-js@3.7.5':
     resolution: {integrity: sha512-LX0QK3/vHShDDq60g2DxWq2IeGa6m2dYBOlpbDHJ7e35PKKUvxNSnUnoFezKNezGxKZ+HUEnPKapE5sx3nG93g==}
@@ -1832,8 +1820,8 @@ packages:
     resolution: {integrity: sha512-H+y0Jo/T1RZ9qPP4Eh1pkcQcLRglraJaSLoyOtHxu6AapkjWVCy2Sit1QQ4x3Dng8qDlSsZEet7g5Pq06MvTgw==}
     engines: {node: '>=20'}
 
-  commit-and-tag-version@13.6.0:
-    resolution: {integrity: sha512-TzkrDdGeMIMbxAeIH7GV99CLFIDjxoj0whlhlPfg+zGm65gbLld9jsRdL1CJHNdvwhaQZgwUOELCXuVbvZVVqg==}
+  commit-and-tag-version@13.6.1:
+    resolution: {integrity: sha512-se4gp6oygwrfWCjHUCbpeoUfcWchKh8/54h5ooXs/3V4MTgXeFnEOIuvilcUMp/bv3kVIkr3mclgt2/9AKVZHg==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -3364,15 +3352,6 @@ snapshots:
     dependencies:
       '@bytecodealliance/jco-node-fs': 0.3.2
 
-  '@conventional-changelog/git-client@3.1.0(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.5)':
-    dependencies:
-      '@simple-libs/child-process-utils': 2.0.0
-      '@simple-libs/stream-utils': 2.0.0
-      semver: 7.8.6
-    optionalDependencies:
-      conventional-commits-filter: 6.0.1
-      conventional-commits-parser: 7.1.5
-
   '@conventional-changelog/git-client@3.2.0(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.5)':
     dependencies:
       '@simple-libs/child-process-utils': 2.0.0
@@ -3718,7 +3697,7 @@ snapshots:
 
   '@mediapipe/tasks-vision@0.10.17': {}
 
-  '@mediapipe/tasks-vision@1.4.0': {}
+  '@mediapipe/tasks-vision@1.5.0': {}
 
   '@monogrid/gainmap-js@3.7.5(three@0.187.0)':
     dependencies:
@@ -4526,9 +4505,9 @@ snapshots:
 
   commander@14.0.3: {}
 
-  commit-and-tag-version@13.6.0(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.5):
+  commit-and-tag-version@13.6.1(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.5):
     dependencies:
-      '@conventional-changelog/git-client': 3.1.0(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.5)
+      '@conventional-changelog/git-client': 3.2.0(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.5)
       '@conventional-changelog/template': 1.4.1
       chalk: 6.0.1
       conventional-changelog: 8.1.3
