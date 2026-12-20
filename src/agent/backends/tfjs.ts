@@ -103,13 +103,15 @@ function getLogits(model: tf.LayersModel) {
   return isSoftmax ? output.inputs[0] : undefined
 }
 
-// changes the logits. seen: all tokens of the text so far
+// seen: all tokens of the text so far
 export function pickToken(
-  logits: Float32Array,
+  modelLogits: Float32Array,
   seen: Iterable<number>,
   { temperature = 0, topP, repetitionPenalty = 1 }: ChatOptions,
 ) {
+  let logits = modelLogits
   if (repetitionPenalty !== 1) {
+    logits = logits.slice() // tfjs keeps the array as the values of the tensor, e.g. for the same prompt again
     // as in Hugging Face transformers (Keskar et al. 2019)
     for (const token of seen) {
       logits[token] *= logits[token] < 0 ? repetitionPenalty : 1 / repetitionPenalty

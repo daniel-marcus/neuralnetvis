@@ -23,7 +23,9 @@ export class SceneActivations {
   private chunkSize: number
   private hiddenLayers: NeuronLayer[]
   private sums?: tf.Tensor1D // absolute values of the text so far, per hidden layer
-  private numWritten = 0 // positions in the buffers that are not zero
+  // positions in the buffers that may not be zero. At first all of them: the buffers belong to the model, they can have a
+  // text from a previous instance (e.g. hidden layers hidden and shown again)
+  private numWritten: number
   private buffers: (GPUBuffer | undefined)[] = []
 
   // throws if the model has layers that can't be computed incrementally
@@ -39,6 +41,7 @@ export class SceneActivations {
     const unitsPerPosition = outputs.reduce((sum, o) => sum + o.shape[2]!, 0)
     const maxPositions = Math.floor(MAX_CHUNK_BYTES / (unitsPerPosition * FLOAT_BYTES))
     this.chunkSize = Math.min(Math.max(maxPositions, 1), MAX_CHUNK_SIZE)
+    this.numWritten = model.inputs[0].shape[1]!
     const modelOutput = model.outputs[0]
     this.incremental = new IncrementalActivations(model, [...outputs, modelOutput], {
       keepRows: false,

@@ -1,6 +1,6 @@
 import * as tf from "@tensorflow/tfjs"
 import { WebGPUBackend } from "@tensorflow/tfjs-backend-webgpu"
-import { packWeight, type QuantizedWeight } from "./format"
+import { getPackedBytes, packWeight, type QuantizedWeight } from "./format"
 import { runGatherRows, runMatMul, runUnpack, type Storage } from "./programs"
 
 /**
@@ -40,6 +40,21 @@ export const isPacked = (t: tf.TensorInfo) => packedInfos.has(t.dataId)
 
 export const canUsePackedWeights = () => tf.getBackend() === "webgpu" && isRegistered()
 
+type GpuLimits = Pick<GPUSupportedLimits, "maxStorageBufferBindingSize" | "maxBufferSize">
+
+// throws if a weight is too large for a buffer. tfjs requests the maximum of the GPU, which may be as low as WebGPU's
+// default (128 MiB per binding)
+export function assertFitsGpu(
+  shapes: number[][],
+  limits: GpuLimits = (tf.backend() as WebGPUBackend).device.limits,
+) {
+  const bytes = Math.max(...shapes.map((shape) => getPackedBytes(product(shape))))
+  const maxBytes = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize)
+  if (bytes <= maxBytes) return
+  const [size, max] = [bytes, maxBytes].map((n) => `${Math.round(n / 1e6)} MB`)
+  throw new Error(`The model is too large for this GPU: a weight has ${size}, the limit is ${max}`)
+}
+
 // a float32 tensor (logical shape) with packed storage, uploaded right away: no copy is left on the CPU
 export function makePackedTensor(weight: QuantizedWeight, shape: number[]) {
   const { rows, cols, transposed } = weight
@@ -48,16 +63,8 @@ export function makePackedTensor(weight: QuantizedWeight, shape: number[]) {
   }
   const backend = tf.backend()
   if (!(backend instanceof WebGPUBackend)) throw new Error("4-bit weights need WebGPU")
+  assertFitsGpu([shape], backend.device.limits)
   const words = packWeight(weight)
-  // tfjs requests the maximum of the GPU, which may be as low as WebGPU's default (128 MB per binding)
-  const { maxStorageBufferBindingSize, maxBufferSize } = backend.device.limits
-  const maxBytes = Math.min(maxStorageBufferBindingSize, maxBufferSize)
-  if (words.byteLength > maxBytes) {
-    const [size, max] = [words.byteLength, maxBytes].map((n) => `${Math.round(n / 1e6)} MB`)
-    throw new Error(
-      `The model is too large for this GPU: a weight has ${size}, the limit is ${max}`,
-    )
-  }
   const dataId = backend.write(words, [words.length], "int32")
   backend.uploadToGPU(dataId)
   packedInfos.set(dataId, { rows, cols, transposed, numWords: words.length, shape })

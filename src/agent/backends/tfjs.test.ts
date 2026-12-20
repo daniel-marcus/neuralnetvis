@@ -105,6 +105,12 @@ describe("pickToken", () => {
     expect(pickToken(negative, [0], { repetitionPenalty: 1.1 })).toBe(1)
   })
 
+  it("doesn't change the logits: tfjs returns the same array for the same prompt again", () => {
+    const values = new Float32Array(logits)
+    pickToken(values, [0, 1, 3], { repetitionPenalty: 1.1 })
+    expect(values).toEqual(new Float32Array(logits))
+  })
+
   it("samples with the probabilities of the softmax", () => {
     const n = 20000
     const temperature = 0.8

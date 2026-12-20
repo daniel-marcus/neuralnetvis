@@ -103,7 +103,7 @@ export async function runSceneChecks(log: Log) {
     inputs: model.inputs,
     outputs: model.layers.map((l) => l.output as tf.SymbolicTensor),
   })
-  const scene = new SceneActivations(model, layers, backend)
+  let scene = new SceneActivations(model, layers, backend)
   const text = Array.from({ length: SEQ_LEN }, (_, i) => (i * i + 3) % VOCAB)
   const other = text.map((t) => (t + 7) % VOCAB)
   const steps: [string, number[]][] = [
@@ -116,6 +116,7 @@ export async function runSceneChecks(log: Log) {
     ["1 token after it", other.slice(0, 13)],
     ["new buffers", other.slice(0, 14)],
     ["full length", text],
+    ["new instance, shorter text", other.slice(0, 10)],
   ]
   const compare = async (tokens: number[]) => {
     const output = (await scene.update(tokens))!
@@ -151,6 +152,10 @@ export async function runSceneChecks(log: Log) {
   let numTensors = 0
   for (const [name, tokens] of steps) {
     if (name === "new buffers") for (const l of layers) l.page.dispose() // e.g. scene closed and opened
+    if (name.startsWith("new instance")) {
+      scene.dispose() // e.g. hidden layers hidden and shown again: same buffers
+      scene = new SceneActivations(model, layers, backend)
+    }
     const { ok, maxDiff, maxPadding, diff } = await compare(tokens)
     check(
       name,

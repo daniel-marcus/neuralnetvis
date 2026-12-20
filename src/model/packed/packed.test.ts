@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { packWeight, unpackWeight, type QuantizedWeight } from "./format"
-import { canGatherRows, canMatMul, type PackedInfo } from "./packed"
+import { getPackedBytes, packWeight, unpackWeight, type QuantizedWeight } from "./format"
+import { assertFitsGpu, canGatherRows, canMatMul, type PackedInfo } from "./packed"
+import lfm2 from "../../../public/models/lfm2.5-350m/model.json"
+import lfm3 from "../../../public/models/lfm3-1.7b/model.json"
 
 // the format and the conditions of the fast paths (the kernels need WebGPU, see scripts/webgpu-checks)
 
@@ -34,6 +36,26 @@ describe("canMatMul", () => {
 
   it("should reject batched weights", () => {
     expect(canMatMul([2, 1, 1024], [2, 1024, 4608], false, false, dense)).toBe(false)
+  })
+})
+
+describe("assertFitsGpu", () => {
+  const getShapes = ({ weightsManifest }: typeof lfm3 | typeof lfm2) =>
+    weightsManifest.flatMap((group) => group.weights.map((w) => w.shape))
+  const getLimits = (bytes: number) => ({ maxStorageBufferBindingSize: bytes, maxBufferSize: 2e9 })
+  const webGpuDefault = getLimits(128 * 1024 ** 2)
+
+  it("should reject LFM3 with WebGPU's default limit, but not LFM2.5", () => {
+    expect(() => assertFitsGpu(getShapes(lfm3), webGpuDefault)).toThrow("164 MB, the limit is 134")
+    expect(() => assertFitsGpu(getShapes(lfm3), getLimits(2e9))).not.toThrow()
+    expect(() => assertFitsGpu(getShapes(lfm2), webGpuDefault)).not.toThrow()
+  })
+
+  it("should use the size of the packed buffer", () => {
+    const [rows, cols] = [2, 128]
+    const [words, scales] = [new Uint32Array((rows * cols) / 8), new Float32Array(4)]
+    const packed = packWeight({ words, scales, biases: scales, rows, cols, transposed: false })
+    expect(getPackedBytes(rows * cols)).toBe(packed.byteLength)
   })
 })
 

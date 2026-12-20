@@ -76,6 +76,8 @@ function useModelCreate(ds?: Dataset) {
           pt.model?.dispose()
           return freeAllUnusedGpuBuffers()
         }
+        // failed (see the status): the preview stays, if there is one, with the button to try again
+        if (!pt.model) return setLoadWeights(false)
         if (pt.tokenizer) scene.setState({ ds: { ...ds, ...pt.tokenizer }, skipModelCreate: true })
         previewDsKey.current = pt.loadState === "no-weights" ? ds.key : undefined
         setModel(pt.model, pt.loadState, true)
@@ -159,10 +161,16 @@ async function getPretrained(
     }
   } catch (e) {
     if (statusId) clearStatus(statusId)
-    if (!signal?.aborted) console.warn("Failed to load pretrained model from", path, e)
+    if (!signal?.aborted) {
+      console.warn("Failed to load pretrained model from", path, e)
+      const message = e instanceof Error ? e.message : String(e)
+      setStatus(`Failed to load the model: ${message}`, null, { id: LOAD_ERROR_ID, duration: 15 })
+    }
     return { model: undefined, loadState: null }
   }
 }
+
+const LOAD_ERROR_ID = "model_load_error"
 
 const mb = (bytes: number, digits: number) => (bytes / 1e6).toFixed(digits)
 

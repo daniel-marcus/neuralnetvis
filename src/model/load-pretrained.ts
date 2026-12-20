@@ -1,7 +1,7 @@
 import * as tf from "@tensorflow/tfjs"
 import { isDebug } from "@/store"
 import { freeAllUnusedGpuBuffers } from "./free-gpu-buffers"
-import { canUsePackedWeights, makePackedTensor } from "./packed/packed"
+import { assertFitsGpu, canUsePackedWeights, makePackedTensor } from "./packed/packed"
 import { withPlaceholders } from "./packed/placeholder"
 import { getQuantizedWeights, getWeightsFromSafetensors, isQuantizedWeight } from "./safetensors"
 import { getCachedFetch, removeOldVersions } from "./model-cache"
@@ -35,17 +35,19 @@ export async function loadPretrained(
   let artifacts: tf.io.ModelArtifacts | undefined
   if (safetensors) {
     const modelJson = (await (await fetchFunc(path)).json()) as tf.io.ModelJSON
+    const weightSpecs = modelJson.weightsManifest.flatMap((group) => group.weights)
+    const isPacked = !!safetensors.is4Bit && canUsePackedWeights()
+    if (isPacked) assertFitsGpu(weightSpecs.map((spec) => spec.shape)) // before the download
     const weightsBuffer = await (await fetchFunc(safetensors.url)).arrayBuffer()
     time("download")
     signal?.throwIfAborted() // e.g. from the cache
     onInit?.()
-    if (safetensors.is4Bit && canUsePackedWeights()) {
+    if (isPacked) {
       const model = await load4BitModel(modelJson, weightsBuffer, safetensors.mapper)
       time("init (4-bit)")
       removeOldVersions(modelDef)
       return model
     }
-    const weightSpecs = modelJson.weightsManifest.flatMap((group) => group.weights)
     const weightData = getWeightsFromSafetensors(weightsBuffer, weightSpecs, safetensors.mapper)
     artifacts = { modelTopology: modelJson.modelTopology, weightSpecs, weightData }
     time("mapping")

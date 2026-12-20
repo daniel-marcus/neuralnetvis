@@ -17,6 +17,10 @@ export interface QuantizedWeight {
 // the shaders read scale and bias of 2 groups at once: an even number of groups per row
 export const isPackableSize = (cols: number) => cols > 0 && cols % (2 * GROUP_SIZE) === 0
 
+// size of the packed buffer: 4 bits per weight, scale and bias (float32) per group
+export const getPackedBytes = (numWeights: number) =>
+  (4 * numWeights) / WEIGHTS_PER_WORD + (2 * 4 * numWeights) / GROUP_SIZE
+
 // everything in one int32 buffer (a tensor has only one): the words of all rows, then [scale, bias] (float32 bits)
 // of all groups
 export function packWeight({ words, scales, biases, rows, cols }: QuantizedWeight) {
