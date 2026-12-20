@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import * as tf from "@tensorflow/tfjs"
 import { CollapsibleWithTitle, Button, InputRowsWrapper, TextInput } from "@/components/ui-elements"
 import { clearStatus, setStatus, useCurrScene } from "@/store"
 import type { SubmitEvent } from "react"
 import { useModelTransition } from "@/model/model"
 import { importKerasModel } from "@/model/import-keras"
+import { hasPackedWeights } from "@/model/packed/packed"
+import { hasPlaceholders } from "@/model/packed/placeholder"
 
 export function MyModels() {
   const model = useCurrScene((s) => s.model)
@@ -13,9 +15,14 @@ export function MyModels() {
   const [showImportForm, setShowImportForm] = useState(false)
   const defaultName = useCurrScene((s) => `my_${s.ds?.key ?? ""}_model`)
   const [modelName, setModelName] = useState<string>(defaultName)
+  // 4-bit models (also their preview without weights): not supported
+  const is4Bit = useMemo(
+    () => !!model && (hasPackedWeights(model) || hasPlaceholders(model)),
+    [model],
+  )
   const saveModel = async () => {
     // TODO: also save dataset key?
-    if (!model) return
+    if (!model || is4Bit) return
     model.name = modelName // eslint-disable-line react-hooks/immutability
     await model.save(`indexeddb://${modelName}`)
     setStatus("Model saved to IndexedDB")
@@ -32,7 +39,11 @@ export function MyModels() {
         <div className="flex justify-between gap-2">
           <TextInput onChange={setModelName} value={modelName} />
           <div className="flex gap-2">
-            <Button onClick={saveModel} disabled={!model}>
+            <Button
+              onClick={saveModel}
+              disabled={!model || is4Bit}
+              title={is4Bit ? "Models with 4-bit weights can't be saved" : undefined}
+            >
               save
             </Button>
             <Button variant="secondary" onClick={() => setShowImportForm((i) => !i)}>

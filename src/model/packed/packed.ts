@@ -38,6 +38,10 @@ const count = (kind: keyof typeof packedStats, name: string) =>
 
 export const isPacked = (t: tf.TensorInfo) => packedInfos.has(t.dataId)
 
+// model.save() would unpack all weights to float32 at once (LFM3: 7 GB)
+export const hasPackedWeights = (model: tf.LayersModel) =>
+  model.weights.some((w) => isPacked(w.read()))
+
 export const canUsePackedWeights = () => tf.getBackend() === "webgpu" && isRegistered()
 
 type GpuLimits = Pick<GPUSupportedLimits, "maxStorageBufferBindingSize" | "maxBufferSize">
