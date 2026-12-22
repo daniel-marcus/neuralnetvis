@@ -150,7 +150,8 @@ const commands: Record<string, Command> = {
             {c.description}
           </>
         )),
-        <Hint>^C stops an answer, or goes back to the terminal</Hint>,
+        <Hint>Shift+Enter starts a new line</Hint>,
+        <Hint>Esc stops an answer, ^C also goes back to the terminal if there is none</Hint>,
       )
     },
   },

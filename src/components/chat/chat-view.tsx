@@ -30,6 +30,7 @@ export function ChatView() {
     if (!stop() && !value) exit()
   }
   useUnfocussedCtrlC(() => onInterrupt(""))
+  useEscape()
 
   return (
     <Screen scrollRef={scrollRef} inputRef={inputRef} onScroll={onScroll}>
@@ -54,6 +55,7 @@ export function ChatView() {
           label={<PromptLabel />}
           ariaLabel="Chat message"
           history={history}
+          isMultiline
           isBusy={isRunning || modelStatus === "loading" || modelStatus === "none"}
           onSubmit={(value) => submit(value, exit)}
           onInterrupt={onInterrupt}
@@ -128,6 +130,18 @@ function useUnfocussedCtrlC(onCtrlC: () => void) {
   }, [])
 }
 
+// stops the download or the answer, wherever the focus is. Never leaves the chat, unlike ^C
+function useEscape() {
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return
+      if (stop()) e.preventDefault()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+}
+
 function ModelStatus() {
   const model = useGlobalStore((s) => s.chat.model)
   const modelName = useGlobalStore((s) => s.chat.modelName)
@@ -181,7 +195,7 @@ function LoadingLine({ name, loadedBytes, totalBytes }: LoadingLineProps) {
   return (
     <div>
       <Spinner frame={frame} /> loading <span className="text-white">{name}</span>
-      {isDownloading && ` ${toMb(loadedBytes)}/${toMb(totalBytes)} MB`} <Hint>^C to cancel</Hint>
+      {isDownloading && ` ${toMb(loadedBytes)}/${toMb(totalBytes)} MB`} <Hint>Esc to cancel</Hint>
     </div>
   )
 }

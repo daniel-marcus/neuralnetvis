@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import type { KeyboardEvent, ReactNode, RefObject } from "react"
+import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from "react"
 
 export interface Completion {
   completed: string // the new line
@@ -11,6 +11,7 @@ interface PromptInputProps {
   label: ReactNode // before the input
   ariaLabel: string
   history: string[] // previous inputs, oldest first
+  isMultiline?: boolean // Shift+Enter starts a new line, pasted ones are kept
   isBusy?: boolean // Enter does nothing and ^C keeps the line: typing ahead
   onSubmit: (value: string) => string | void // returns the next line, e.g. to edit it (default: empty)
   onInterrupt: (value: string) => void // ^C
@@ -20,12 +21,13 @@ interface PromptInputProps {
   onOptions?: (value: string, options: string[]) => void
 }
 
-// a line of text with a block cursor, history and shell shortcuts
+// text with a block cursor, history and shell shortcuts
 export function PromptInput({
   inputRef,
   label,
   ariaLabel,
   history,
+  isMultiline,
   isBusy,
   onSubmit,
   onInterrupt,
@@ -45,19 +47,39 @@ export function PromptInput({
     const el = inputRef.current
     if (!el) return
     const text = el.textContent ?? ""
-    const newValue = text.replace(/\r?\n/g, " ") // e.g. pasted multi-line text
-    if (newValue !== text) return setInput(newValue)
+    const newValue = isMultiline
+      ? text.replace(/\n$/, "") // see setInput
+      : text.replace(/\r?\n/g, " ") // e.g. pasted multi-line text
+    if (!isMultiline && newValue !== text) return setInput(newValue)
     setValue(newValue)
-    setCaret(getCaret(el) ?? newValue.length)
+    setCaret(getSelectionOffsets(el)?.caret ?? newValue.length)
   }
 
-  const setInput = (newValue: string) => {
+  const setInput = (newValue: string, newCaret = newValue.length) => {
     setValue(newValue)
-    setCaret(newValue.length)
+    setCaret(newCaret)
     const el = inputRef.current
     if (!el) return
-    el.textContent = newValue
-    placeCaret(el, newValue.length)
+    // browsers don't render a line break at the very end: without a second one, the caret can't be
+    // placed in the empty last line
+    el.textContent = newValue.endsWith("\n") ? `${newValue}\n` : newValue
+    placeCaret(el, newCaret)
+  }
+
+  // replaces the selection, if any
+  const insertText = (text: string) => {
+    const el = inputRef.current
+    const { start, end } = (el && getSelectionOffsets(el)) ?? { start: caret, end: caret }
+    histIdx.current = null
+    const newStart = value.slice(0, start) + text
+    setInput(newStart + value.slice(end), newStart.length)
+  }
+
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    const text = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n")
+    if (!isMultiline || !text.includes("\n")) return
+    e.preventDefault() // browsers insert line breaks differently, e.g. as <br>
+    insertText(text)
   }
 
   const reset = () => {
@@ -72,8 +94,8 @@ export function PromptInput({
     el?.focus({ preventScroll: true })
     const onSelectionChange = () => {
       if (!el || document.activeElement !== el) return
-      const pos = getCaret(el)
-      if (pos !== null) setCaret(pos)
+      const offsets = getSelectionOffsets(el)
+      if (offsets) setCaret(offsets.caret)
     }
     document.addEventListener("selectionchange", onSelectionChange)
     return () => document.removeEventListener("selectionchange", onSelectionChange)
@@ -106,6 +128,7 @@ export function PromptInput({
   const getKeyAction = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return // e.g. confirming an IME candidate
     if (e.key === "Enter") {
+      if (isMultiline && e.shiftKey) return () => insertText("\n")
       return () => {
         if (isBusy) return
         reset()
@@ -113,8 +136,13 @@ export function PromptInput({
         if (nextLine) setInput(nextLine)
       }
     }
-    if (e.key === "ArrowUp") return () => browseHistory(-1)
-    if (e.key === "ArrowDown") return () => browseHistory(1)
+    // within several lines, the browser moves the caret
+    if (e.key === "ArrowUp") {
+      return value.slice(0, caret).includes("\n") ? undefined : () => browseHistory(-1)
+    }
+    if (e.key === "ArrowDown") {
+      return value.slice(caret).includes("\n") ? undefined : () => browseHistory(1)
+    }
     if (e.key === "Tab") {
       return () => {
         if (!complete) return
@@ -135,8 +163,9 @@ export function PromptInput({
   }
 
   const before = value.slice(0, caret)
-  const atCaret = value[caret] ?? " "
-  const after = value.slice(caret + 1)
+  const isLineEnd = caret >= value.length || value[caret] === "\n"
+  const atCaret = isLineEnd ? " " : value[caret]
+  const after = value.slice(isLineEnd ? caret : caret + 1)
   return (
     <div className="relative">
       {label}
@@ -164,12 +193,14 @@ export function PromptInput({
         suppressContentEditableWarning
         role="textbox"
         aria-label={ariaLabel}
+        aria-multiline={isMultiline}
         className="absolute inset-0 opacity-0 text-base whitespace-pre overflow-hidden caret-transparent cursor-text outline-none"
         onInput={() => {
           histIdx.current = null
           readInput()
         }}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
         onFocus={() => setIsFocused(true)}
         onBlur={() => setIsFocused(false)}
         autoCapitalize="off"
@@ -182,14 +213,22 @@ export function PromptInput({
   )
 }
 
-// caret position as text offset within the element (null if the selection is outside)
-function getCaret(el: HTMLElement) {
+// caret and selection as text offsets within the element (null if the selection is outside)
+function getSelectionOffsets(el: HTMLElement) {
   const sel = window.getSelection()
   if (!sel?.rangeCount || !sel.focusNode || !el.contains(sel.focusNode)) return null
-  const range = document.createRange()
-  range.selectNodeContents(el)
-  range.setEnd(sel.focusNode, sel.focusOffset)
-  return range.toString().length
+  const getOffset = (node: Node, offset: number) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    range.setEnd(node, offset)
+    return range.toString().length
+  }
+  const { startContainer, startOffset, endContainer, endOffset } = sel.getRangeAt(0)
+  return {
+    caret: getOffset(sel.focusNode, sel.focusOffset),
+    start: getOffset(startContainer, startOffset),
+    end: getOffset(endContainer, endOffset),
+  }
 }
 
 function placeCaret(el: HTMLElement, pos: number) {
