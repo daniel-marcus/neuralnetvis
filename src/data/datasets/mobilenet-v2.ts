@@ -71,7 +71,7 @@ async function fetchImages(urls: string[]): Promise<HTMLImageElement[]> {
     urls.map((url) => {
       return new Promise<HTMLImageElement>((resolve, reject) => {
         const img = new Image()
-        img.crossOrigin = "Anonymous"
+        img.crossOrigin = "anonymous"
         img.addEventListener("load", () => resolve(img))
         img.addEventListener("error", (err) => reject(err))
         img.src = url
