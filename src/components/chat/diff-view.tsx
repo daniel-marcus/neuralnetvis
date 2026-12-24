@@ -3,8 +3,8 @@ import { Hint } from "./commands"
 
 const LINE_STYLES: Record<DiffLine["type"], { sign: string; className: string }> = {
   context: { sign: " ", className: "" },
-  add: { sign: "+", className: "bg-marker/10 text-white" },
-  remove: { sign: "-", className: "bg-accent/20 text-white" },
+  add: { sign: "+", className: "bg-[#5fd67a]/20 text-white" },
+  remove: { sign: "-", className: "bg-[#e0568c]/20 text-white" },
 }
 
 export const DiffView = ({ hunks }: { hunks: DiffHunk[] }) => {
