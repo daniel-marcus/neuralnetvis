@@ -145,6 +145,16 @@ describe("OllamaBackend", () => {
     })
   })
 
+  it("only sends think to switch the thinking off", async () => {
+    const { getBody } = mockFetch(() => new Response(toStream([done])))
+    await run(createBackend(), { options: { thinking: false } })
+    await run(createBackend(), { options: { thinking: true } })
+    await run(createBackend())
+    expect(getBody(0).think).toBe(false)
+    expect(getBody(1)).not.toHaveProperty("think")
+    expect(getBody(2)).not.toHaveProperty("think")
+  })
+
   it("sends no tools to models that don't support them", async () => {
     const { getBody } = mockFetch(() => new Response(toStream([done])))
     await run(createBackend({ supportsTools: false }), { tools: [tool] })

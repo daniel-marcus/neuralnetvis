@@ -36,3 +36,26 @@ describe("/files", () => {
     expect(run("/files").at(-1)).toBe("0 B  a.txt")
   })
 })
+
+describe("/thinking", () => {
+  const { update } = useGlobalStore.getState().chat
+  beforeEach(() => update({ options: { temperature: 1 }, modelName: "LFM3-1.7B" }))
+
+  test("shows and changes the setting, keeps the others", () => {
+    expect(run("/thinking").at(-1)).toBe("thinking is on")
+    expect(run("/thinking off").at(-1)).toBe("thinking is now off")
+    expect(useGlobalStore.getState().chat.options).toEqual({ temperature: 1, thinking: false })
+    expect(run("/thinking").at(-1)).toBe("thinking is off")
+    expect(run("/thinking on").at(-1)).toBe("thinking is now on")
+  })
+
+  test("rejects other values", () => {
+    expect(run("/thinking maybe").at(-1)).toBe("thinking has to be on or off")
+    expect(useGlobalStore.getState().chat.options).toEqual({ temperature: 1 })
+  })
+
+  test("tells that it has no effect on LFM2.5", () => {
+    update({ modelName: "LFM2.5-350M" })
+    expect(run("/thinking off").at(-1)).toBe("no effect on LFM2.5-350M, it never thinks")
+  })
+})

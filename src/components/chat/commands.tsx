@@ -3,7 +3,7 @@ import { files } from "@/agent/files"
 import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { formatBytes } from "@/utils/helpers"
-import { BROWSER_MODELS, getBrowserModel, getChatOptions } from "@/store/chat"
+import { BROWSER_MODELS, canThink, getBrowserModel, getChatOptions } from "@/store/chat"
 import { isToolActive } from "./active-tools"
 import { DownloadAllLink, DownloadLink } from "./download-link"
 import { selectModel } from "./session"
@@ -119,6 +119,20 @@ const commands: Record<string, Command> = {
       }
       update({ options: { ...options, [key]: value } })
       print(`${name} is now ${value}`)
+    },
+  },
+  "/thinking": {
+    usage: "/thinking [on | off]",
+    description: "show or change whether the model thinks before it answers",
+    getArgs: () => ["on", "off"],
+    run: (arg) => {
+      const { options, modelName, update, print } = getChat()
+      if (arg && arg !== "on" && arg !== "off") return print("thinking has to be on or off")
+      if (arg) update({ options: { ...options, thinking: arg === "on" } })
+      const isOn = arg ? arg === "on" : options.thinking !== false
+      print(`thinking is ${arg ? "now " : ""}${isOn ? "on" : "off"}`)
+      if (!canThink(modelName)) print(<Hint>no effect on {modelName}, it never thinks</Hint>)
+      else if (!getBrowserModel(modelName)) print(<Hint>only for models that can think</Hint>)
     },
   },
   "/trace": {

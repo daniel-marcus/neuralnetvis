@@ -14,6 +14,7 @@ export interface BrowserModel {
   gpuMemory: string
   contextLength: number
   options: ChatOptions
+  canThink?: boolean // before the answer, see /thinking
 }
 
 export const BROWSER_MODELS: BrowserModel[] = [
@@ -33,12 +34,19 @@ export const BROWSER_MODELS: BrowserModel[] = [
     contextLength: 16384,
     // recommended in generation_config.json (also top_k 50, hardly matters at this temperature). Thinks first
     options: { temperature: 0.1, topP: 1, repetitionPenalty: 1.1, maxTokens: 2048 },
+    canThink: true,
   },
 ]
 export const DEFAULT_MODEL = BROWSER_MODELS[0]
 
 export const getBrowserModel = (name: string) =>
   BROWSER_MODELS.find((m) => m.name.toLowerCase() === name.toLowerCase())
+
+// Ollama: depends on the model, not known here
+export const canThink = (modelName: string) => {
+  const model = getBrowserModel(modelName)
+  return !model || !!model.canThink
+}
 
 const OLLAMA_OPTIONS: ChatOptions = { temperature: 0, topP: 0.9 } // no limit for maxTokens
 

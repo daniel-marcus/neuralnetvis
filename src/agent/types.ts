@@ -39,6 +39,7 @@ export interface ChatOptions {
   temperature?: number // 0: always the most likely token
   topP?: number
   repetitionPenalty?: number // > 1: tokens that are already in the context become less likely
+  thinking?: boolean // false: answers right away, only for models that think before the answer
 }
 
 export interface ChatRequest {

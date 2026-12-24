@@ -91,9 +91,10 @@ export class OllamaBackend implements ChatBackend {
   async *chat({
     messages,
     tools = [],
-    options: { maxTokens = Infinity, temperature, topP, repetitionPenalty } = {},
+    options = {},
     signal,
   }: ChatRequest): AsyncGenerator<ChatChunk, void> {
+    const { maxTokens = Infinity, temperature, topP, repetitionPenalty } = options
     const usedTools = this.supportsTools ? tools : [] // an error otherwise
     // Not all of Ollama's runners respect num_ctx (MLX doesn't), and the prompt is only counted with the answer:
     // limit the answer to the estimated space
@@ -107,6 +108,8 @@ export class OllamaBackend implements ChatBackend {
       model: this.name,
       messages: messages.map(toOllamaMessage),
       tools: usedTools.length ? usedTools.map((t) => toOllamaTool(t)) : undefined,
+      // otherwise the default of the model: true is an error for models that can't think
+      think: options.thinking === false ? false : undefined,
       // errors instead of dropping the oldest messages
       truncate: false,
       shift: false,

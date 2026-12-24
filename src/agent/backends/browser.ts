@@ -52,10 +52,12 @@ export class BrowserBackend implements ChatBackend {
   async *chat({
     messages,
     tools,
-    options: { maxTokens = DEFAULT_MAX_TOKENS, ...sampling } = {},
+    options: { maxTokens = DEFAULT_MAX_TOKENS, thinking = true, ...sampling } = {},
     signal,
   }: ChatRequest): AsyncGenerator<ChatChunk, void> {
-    const prompt = this.encodePrompt(messages, tools)
+    // without thinking: it ends right after its start, as with enable_thinking=False in the chat template
+    const prefill = !thinking && this.thinkingEnd !== undefined ? [this.thinkingEnd] : []
+    const prompt = [...this.encodePrompt(messages, tools), ...prefill]
     const space = this.contextLength - prompt.length
     if (space <= 0) {
       throw new Error(`context is full (${prompt.length} of ${this.contextLength} tokens)`)
@@ -67,7 +69,7 @@ export class BrowserBackend implements ChatBackend {
     const tokens: number[] = []
     const decoder = new StreamDecoder(this.codec)
     const texts = { thinking: "", text: "" }
-    let phase: Phase = this.thinkingEnd === undefined ? "text" : "thinking"
+    let phase: Phase = this.thinkingEnd === undefined || prefill.length ? "text" : "thinking"
     const limit = Math.min(maxTokens, space)
     for await (const token of this.model.generate(prompt, {
       ...sampling,
@@ -108,7 +110,8 @@ export class BrowserBackend implements ChatBackend {
     const message: AssistantMessage = { role: "assistant", content: texts.text.trim() }
     if (texts.thinking.trim()) message.thinking = texts.thinking.trim()
     if (calls.length) message.toolCalls = calls
-    this.generated.set(message, isFinished ? tokens : [...tokens, this.endToken])
+    const answer = [...prefill, ...tokens] // everything after answerStart
+    this.generated.set(message, isFinished ? answer : [...answer, this.endToken])
 
     const seconds = (lastTokenTime - firstTokenTime) / 1000
     const result: ChatResult = {

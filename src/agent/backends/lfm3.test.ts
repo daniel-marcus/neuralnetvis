@@ -135,6 +135,41 @@ describe("BrowserBackend (LFM3)", () => {
     expect(options.map((o) => o.keepPrompt)).toEqual([true, false, true])
   })
 
+  it("answers right away without thinking", async () => {
+    const step = "One moment.<tool_call>\n<function=f>\n</function>\n</tool_call><|im_end|>"
+    const { backend, prompts, options } = createBackend([
+      step,
+      "Done<|im_end|>",
+      "Hm</think>Bye<|im_end|>",
+    ])
+    const start = "<|startoftext|><|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>"
+    const messages: Message[] = [hi]
+    const off = { thinking: false }
+    const first = await chat(backend, { messages, options: off })
+    expect(prompts[0]).toBe(`${start}</think>`)
+    expect(options[0]).not.toHaveProperty("thinking")
+    expect(first.parts).toEqual(["text: One moment.", "toolCallStart"])
+    expect(first.message).toEqual({
+      role: "assistant",
+      content: "One moment.",
+      toolCalls: [{ name: "f", args: {} }],
+    })
+
+    messages.push(first.message, { role: "tool", name: "f", content: "1" })
+    const second = await chat(backend, { messages, options: off })
+    const toolResult = "<|im_start|>tool\n<tool_response>\n1\n</tool_response><|im_end|>\n"
+    const history = `${start}</think>${step}\n${toolResult}<|im_start|>assistant\n<think></think>`
+    expect(prompts[1]).toBe(history)
+
+    // on again: the earlier answers stay as they are
+    messages.push(second.message, { role: "user", content: "Bye" })
+    const third = await chat(backend, { messages })
+    expect(prompts[2]).toBe(
+      `${history}Done<|im_end|>\n<|im_start|>user\nBye<|im_end|>\n<|im_start|>assistant\n<think>`,
+    )
+    expect(third.message).toEqual({ role: "assistant", content: "Bye", thinking: "Hm" })
+  })
+
   it("reports an answer that ends while thinking", async () => {
     const { error, message } = await chat(createBackend(["Hm<|im_end|>"]).backend, {
       messages: [hi],

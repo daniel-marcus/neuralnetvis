@@ -8,7 +8,7 @@ import { getActiveTools } from "./active-tools"
 import { completeCommand, Hint, runCommand } from "./commands"
 import { closeSession, loadModel, openSession, sendMessage, stop } from "./session"
 import { TurnView } from "./turn-view"
-import { getBrowserModel, getChatOptions, type ChatItem } from "@/store/chat"
+import { canThink, getBrowserModel, getChatOptions, type ChatItem } from "@/store/chat"
 import type { ChatResult } from "@/agent/types"
 
 const getChat = () => useGlobalStore.getState().chat
@@ -207,12 +207,16 @@ function StatusLine() {
   const toolSwitches = useGlobalStore((s) => s.chat.toolSwitches)
   const systemPrompt = useGlobalStore((s) => s.chat.systemPrompt)
   const temperature = useGlobalStore((s) => getChatOptions(s.chat).temperature)
+  const isThinkingOff = useGlobalStore(
+    (s) => s.chat.options.thinking === false && canThink(s.chat.modelName),
+  )
   const numTools = getActiveTools(modelName, toolSwitches).length
   const parts = [
     modelName,
     `${contextTokens}${contextLength ? `/${contextLength}` : ""} tokens`,
     `${numTools} ${numTools === 1 ? "tool" : "tools"}`,
     `temperature ${temperature}`,
+    isThinkingOff && "thinking off",
     systemPrompt && "system prompt",
   ]
   return <Hint>{parts.filter(Boolean).join(" · ")}</Hint>

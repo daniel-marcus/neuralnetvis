@@ -58,10 +58,10 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 - The weather comes from [Open-Meteo](https://open-meteo.com) and facts from [Wikipedia](https://en.wikipedia.org): the city or the search query of a call is sent to them. `/tools <name>` switches a tool off
 - Python runs in a sandbox in your browser, without access to your files or the network: [Monty](https://github.com/pydantic/monty), an interpreter for a subset of Python (downloads 9 MB with the first call)
 - The files are a scratchpad for the model, shared with Python: it can write, read and list text files. `/files` lists them with download links (one by one or all as a zip), `/files <path>` shows one. Files that are mentioned in an answer are download links, too. They are only kept in memory and gone after a reload or `/clear`. The file tools are off by default for LFM2.5-350M because of its small context, `/tools <name>` switches them on
-- Change the system prompt (`/system`) and the sampling (`/set`)
+- Change the system prompt (`/system`) and the sampling (`/set`), or let models that think first answer right away (`/thinking off`)
 - Expand the trace below each answer to see the exact prompts with special tokens, the raw outputs, tool calls and timings
 
-LFM2.5-350M is a very small model: expect wrong answers, and tools that are skipped or called with wrong arguments. Its chat context is limited to 2,048 tokens, that of LFM3-1.7B to 4,096.
+LFM2.5-350M is a very small model: expect wrong answers, and tools that are skipped or called with wrong arguments. Its chat context is limited to 2,048 tokens, that of LFM3-1.7B to 16,384.
 
 Ollama is expected at `http://localhost:11434`, with a context of up to 8,192 tokens. By default, it only allows pages from `localhost`. To use it from another origin, start it with e.g. `OLLAMA_ORIGINS=https://neuralnetvis.app ollama serve`. The traces don't contain the exact prompts then.
 
