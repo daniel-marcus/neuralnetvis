@@ -125,11 +125,57 @@ describe("runAgent", () => {
   })
 
   it.each<[string, Answer, string]>([
-    ["malformed calls", { error: "malformed tool call" }, "malformed tool call"],
     ["max. tokens", { finishReason: "length" }, "answer cut off after 1 tokens"],
     ["a full context", { finishReason: "context" }, "answer cut off: context is full"],
   ])("ends with an error for %s", async (_, answer, message) => {
     expect((await run([answer])).last).toEqual({ type: "error", message })
+  })
+
+  it("lets the model try again after a malformed call", async () => {
+    const error = "malformed tool call"
+    const { events, requests, last } = await run([
+      { error, toolCalls: [call("Berlin")] }, // the valid part of the answer isn't run
+      { toolCalls: [call("Berlin")] },
+      { content: "13" },
+    ])
+    expect(events.filter((e) => e.type !== "text").map((e) => e.type)).toEqual([
+      "generation",
+      "retry",
+      "generation",
+      "toolCall",
+      "toolResult",
+      "generation",
+    ])
+    const retry = events.find((e) => e.type === "retry")!
+    expect(requests[1].messages.at(-1)).toBe(retry.message)
+    expect(retry.message.role).toBe("tool")
+    expect(retry.message.content).toContain(`{"error": "${error}"}`)
+    expect(retry.message.content).toContain("Try again")
+    expect(last?.type).toBe("generation")
+  })
+
+  it("ends with the error after too many invalid answers in a row", async () => {
+    const invalid = { error: "malformed tool call" }
+    const valid = { toolCalls: [call("Berlin")] }
+    const { requests, last } = await run([invalid, invalid, valid, invalid, invalid, invalid])
+    expect(requests).toHaveLength(6)
+    expect(last).toEqual({ type: "error", message: "malformed tool call" })
+  })
+
+  it("doesn't try again without steps left, asks for an answer before", async () => {
+    const invalid = { error: "malformed tool call" }
+    const { requests, last } = await run([invalid, invalid], { maxSteps: 2 })
+    expect(requests[1].messages.at(-1)!.content).toContain("No more tool calls")
+    expect(requests[1].messages.at(-1)!.content).not.toContain("Try again")
+    expect(last).toEqual({ type: "error", message: "malformed tool call" })
+  })
+
+  it("shortens long errors for the model, keeps the reason at the end", async () => {
+    const error = `malformed tool call: ${"x".repeat(5000)} (unterminated string)`
+    const { requests } = await run([{ error }, {}])
+    const { content } = requests[1].messages.at(-1)!
+    expect(content.length).toBeLessThan(700)
+    expect(content).toContain("(unterminated string)")
   })
 
   it("ends with an error after too many steps", async () => {

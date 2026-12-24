@@ -80,7 +80,7 @@ export interface ChatBackend {
   chat: (request: ChatRequest) => AsyncGenerator<ChatChunk, void>
 }
 
-// The messages of "generation" and "toolResult" belong to the history, see runAgent
+// The messages of "generation", "toolResult" and "retry" belong to the history, see runAgent
 export type AgentEvent =
   | { type: "text"; text: string } // streamed part of an answer
   | { type: "thinking"; text: string } // streamed, too
@@ -95,4 +95,6 @@ export type AgentEvent =
       isError: boolean
       ms: number
     }
+  // the answer was invalid (see ChatResult.error), the message tells the model to try again
+  | { type: "retry"; message: ToolMessage }
   | { type: "error"; message: string }

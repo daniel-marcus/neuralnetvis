@@ -36,7 +36,8 @@ export const TurnView = memo(function TurnView({ turn, previous, showTrace }: Tu
         </span>
       </div>
       {steps.map((step, i) => (
-        <StepView key={i} step={step} />
+        // the error of the last step is shown below, if the model didn't get another try
+        <StepView key={i} step={step} showError={i < steps.length - 1 || !error} />
       ))}
       {isRunning && <Busy key={activity} activity={activity} />}
       {isAborted && <Hint>interrupted</Hint>}
@@ -70,7 +71,7 @@ export const TurnView = memo(function TurnView({ turn, previous, showTrace }: Tu
   )
 })
 
-const StepView = ({ step }: { step: Step }) => {
+const StepView = ({ step, showError }: { step: Step; showError: boolean }) => {
   const text = step.text.trim()
   const thinking = !step.result && step.thinking?.trim() // only in the trace afterwards
   return (
@@ -84,6 +85,11 @@ const StepView = ({ step }: { step: Step }) => {
       {step.toolRuns.map((run, i) => (
         <ToolRunView key={i} run={run} />
       ))}
+      {showError && step.result?.error && (
+        <div>
+          <span className="text-accent">✗</span> <Hint>{step.result.error}</Hint>
+        </div>
+      )}
     </>
   )
 }

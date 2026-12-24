@@ -8,14 +8,20 @@ import type {
   Message,
   Tool,
   ToolCall,
+  ToolMessage,
 } from "./types"
 
 const MAX_STEPS = 20 // e.g. to find something in a codebase
+const MAX_RETRIES = 2 // in a row, after invalid answers
+const MAX_ERROR_CHARS = 400 // for the model: a malformed call can contain a whole file
 const MAX_CONTEXT_USAGE = 0.75 // the rest is for the last tool results and the answer
 
 // At the end of a tool result: the tools stay in the prompt, so that the backend can still use its cache
 const LAST_STEP_NOTE =
   "(No more tool calls are possible. Answer now with what you have found so far and say what is missing.)"
+
+const RETRY_NOTE =
+  "(Your last answer was invalid and no tool was called. Try again: write the complete tool call in the correct format, or answer without one.)"
 
 interface AgentRequest extends Omit<ChatRequest, "tools"> {
   tools?: Tool[]
@@ -24,8 +30,9 @@ interface AgentRequest extends Omit<ChatRequest, "tools"> {
 
 /**
  * Answers the last message: generates until there are no more tool calls (generate -> run tools -> repeat).
- * The messages of the "generation" and "toolResult" events continue the history: append them as they are (no
- * copies), so that the backend recognizes its own answers.
+ * The messages of the "generation", "toolResult" and "retry" events continue the history: append them as they are
+ * (no copies), so that the backend recognizes its own answers.
+ * After an invalid answer, e.g. a malformed tool call, the model gets the error and can try again.
  * Before the last step, or if the context is almost full, the model is told to answer without more tool calls.
  */
 export async function* runAgent(
@@ -33,6 +40,7 @@ export async function* runAgent(
   { messages, tools = [], options, signal, maxSteps = MAX_STEPS }: AgentRequest,
 ): AsyncGenerator<AgentEvent, void> {
   const history: Message[] = [...messages]
+  let retries = 0
   for (let step = 0; step < maxSteps; step++) {
     let result: ChatResult | undefined
     try {
@@ -51,12 +59,22 @@ export async function* runAgent(
     yield { type: "generation", result }
     history.push(result.message)
 
+    const isLastNext = step === maxSteps - 2 || isAlmostFull(result, backend.contextLength)
+    const canRetry = retries < MAX_RETRIES && step < maxSteps - 1 && !signal?.aborted
+    if (result.error && canRetry) {
+      retries++
+      const message = createRetryMessage(result.error, isLastNext ? LAST_STEP_NOTE : RETRY_NOTE)
+      history.push(message)
+      yield { type: "retry", message }
+      continue
+    }
+    retries = 0
+
     const error = getResultError(result)
     if (error) yield { type: "error", message: error }
     const { toolCalls = [] } = result.message
     if (error || signal?.aborted || !toolCalls.length) return
 
-    const isLastNext = step === maxSteps - 2 || isAlmostFull(result, backend.contextLength)
     for (const [i, call] of toolCalls.entries()) {
       yield { type: "toolCall", call }
       const start = performance.now()
@@ -74,6 +92,21 @@ export async function* runAgent(
 
 const isAlmostFull = ({ stats }: ChatResult, contextLength = Infinity) =>
   stats.promptTokens + stats.outputTokens > contextLength * MAX_CONTEXT_USAGE
+
+// As a tool result, not as a message of the user: it belongs to the current turn, so that the thinking so far stays in
+// the prompt and the backend can still use its cache
+const createRetryMessage = (error: string, note: string): ToolMessage => ({
+  role: "tool",
+  name: "error",
+  content: `${toPythonJson({ error: shorten(error) })}\n${note}`,
+})
+
+// the start and the end, which can have the reason
+function shorten(text: string) {
+  if (text.length <= MAX_ERROR_CHARS) return text
+  const half = MAX_ERROR_CHARS / 2
+  return `${text.slice(0, half)} ... ${text.slice(-half)}`
+}
 
 function getResultError({ error, finishReason, stats }: ChatResult) {
   if (error) return error

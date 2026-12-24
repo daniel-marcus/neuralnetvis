@@ -39,6 +39,7 @@ export const createTurn = (prompt: string, mentions?: Mention[]): Turn => ({
 
 export function reduceTurn(turn: Turn, event: AgentEvent): Turn {
   if (event.type === "error") return { ...turn, error: event.message }
+  if (event.type === "retry") return turn // the error is part of the step's result
   const last = turn.steps.at(-1)
   // the parts of an answer start a new step after a finished one
   const isToolEvent = event.type === "toolCall" || event.type === "toolResult"
@@ -48,7 +49,7 @@ export function reduceTurn(turn: Turn, event: AgentEvent): Turn {
   return { ...turn, steps: [...steps, reduceStep(step, event)] }
 }
 
-function reduceStep(step: Step, event: Exclude<AgentEvent, { type: "error" }>): Step {
+function reduceStep(step: Step, event: Exclude<AgentEvent, { type: "error" | "retry" }>): Step {
   const { toolRuns } = step
   if (event.type === "text") return { ...step, text: step.text + event.text, phase: "text" }
   if (event.type === "thinking") {

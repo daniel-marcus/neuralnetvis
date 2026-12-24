@@ -190,7 +190,7 @@ export async function sendMessage(text: string) {
     })
     for await (const event of events) {
       updateTurn(id, (turn) => reduceTurn(turn, event))
-      if (event.type === "toolResult") addMessage(event.message)
+      if (event.type === "toolResult" || event.type === "retry") addMessage(event.message)
       if (event.type === "generation") {
         const { message, stats } = event.result
         addMessage(message)
