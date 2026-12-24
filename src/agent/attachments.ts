@@ -1,4 +1,5 @@
-import type { FileInfo, FileStore } from "./files"
+import { checkFileSize, type FileInfo, type FileStore } from "./files"
+import { decodeText } from "./text"
 
 // Files of the user: added to the virtual file system and mentioned in a message as @data.csv
 
@@ -20,20 +21,10 @@ export interface Mention {
 
 /** Never replaces another file: a second data.csv gets data-2.csv. Throws if it isn't a text file. */
 export async function addUserFile(files: FileStore, file: File): Promise<FileInfo> {
-  files.checkSize(file.name, file.size / 3) // before reading it: UTF-8 has up to 3 bytes per UTF-16 unit
+  checkFileSize(file.name, file.size / 3) // before reading it: UTF-8 has up to 3 bytes per UTF-16 unit
   const content = decodeText(await file.arrayBuffer())
   if (content === undefined) throw new Error(`not a text file (UTF-8): ${file.name}`)
-  return files.write(getFreePath(files, toMentionable(file.name), content), content)
-}
-
-function decodeText(buffer: ArrayBuffer) {
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer)
-    // only \n, as the model writes it: edit_file needs exact matches
-    return text.includes("\0") ? undefined : text.replace(/\r\n?/g, "\n")
-  } catch {
-    return undefined
-  }
+  return files.write(await getFreePath(files, toMentionable(file.name), content), content)
 }
 
 // macOS has decomposed umlauts in file names, typed ones are composed
@@ -43,12 +34,14 @@ const toMentionable = (name: string) =>
     .replace(/[^\p{L}\p{N}._-]+/gu, "-")
     .replace(/\.+$/, "") || "file"
 
-function getFreePath(files: FileStore, name: string, content: string) {
+async function getFreePath(files: FileStore, name: string, content: string) {
   const dotIdx = name.lastIndexOf(".")
   const stemEnd = dotIdx > 0 ? dotIdx : name.length
   let path = name
-  // the same file again is no new one
-  for (let i = 2; files.has(path) && files.read(path) !== content; i++) {
+  const isTaken = async () =>
+    // the same file again is no new one. Unreadable ones are different
+    files.has(path) && (await files.read(path).catch(() => undefined)) !== content
+  for (let i = 2; await isTaken(); i++) {
     path = `${name.slice(0, stemEnd)}-${i}${name.slice(stemEnd)}`
   }
   return path
@@ -58,23 +51,29 @@ function getFreePath(files: FileStore, name: string, content: string) {
  * The message for the model: the text with a note for each mentioned file. The note has the whole file if it is small,
  * otherwise its first lines and the tools to read it. Unknown files stay plain text.
  */
-export function attachFiles(text: string, files: FileStore, toolNames: string[]) {
+export async function attachFiles(text: string, files: FileStore, toolNames: string[]) {
   const mentioned = getMentionedFiles(text, files)
   const maxChars = Math.floor(MAX_TOTAL_CHARS / mentioned.length)
-  const notes = mentioned.map((info) =>
-    createNote(info, files.read(info.path), toolNames, maxChars),
+  const notes = await Promise.all(
+    mentioned.map(async (path) => {
+      try {
+        return createNote(path, await files.read(path), toolNames, maxChars)
+      } catch (e) {
+        // of a local folder: binary, too large or deleted since
+        return `[Attached file: ${path}, can't be read: ${e instanceof Error ? e.message : e}]`
+      }
+    }),
   )
   return [text, ...notes].join("\n\n")
 }
 
 function getMentionedFiles(text: string, files: FileStore) {
-  const paths = new Set(findMentions(text, files).map((m) => m.path))
-  return files.list().filter((f) => paths.has(f.path))
+  return [...new Set(findMentions(text, files).map((m) => m.path))].toSorted()
 }
 
 /** All mentions of existing files */
 export function findMentions(text: string, files: FileStore): Mention[] {
-  const paths = new Set(files.list().map((f) => f.path))
+  const paths = new Set(files.paths())
   return [...text.matchAll(MENTION)].flatMap(({ 1: word, index: start }) => {
     // the dot may be the end of the sentence
     const path = [word, word.replace(/\.+$/, "")].find((p) => paths.has(p))
@@ -94,12 +93,8 @@ export function findMentionAt(text: string, caret: number): (Mention & { typed: 
 // not e.g. with spaces, as the model may name them
 export const isMentionable = (path: string) => path.match(PATH_START)?.[0] === path
 
-function createNote(
-  { path, chars }: FileInfo,
-  content: string,
-  toolNames: string[],
-  maxChars: number,
-) {
+function createNote(path: string, content: string, toolNames: string[], maxChars: number) {
+  const chars = content.length
   const title = `Attached file: ${path}, ${chars} characters`
   if (chars <= Math.min(MAX_COMPLETE_CHARS, maxChars)) return `[${title}]\n${content}`
   const readers = ["read_file", "run_python"].filter((name) => toolNames.includes(name))

@@ -3,7 +3,7 @@ import type { FileStore } from "../../files"
 
 // Runs Python code of the model with Monty, an interpreter for a subset of Python, in a Web Worker. The code has no
 // access to the page, the user's files or the network: there is nothing in the interpreter to reach them. It can only
-// use the virtual files that are passed
+// use the files that are passed: virtual ones and those of a folder that the user has mounted
 
 const LIMITS = { maxMemory: 64 * 1024 * 1024, maxFeedDurationSecs: 5 }
 const MAX_CHARS = 2000 // of the output, the result and errors: the context of the model is small

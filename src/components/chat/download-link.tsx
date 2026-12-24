@@ -14,12 +14,8 @@ interface DownloadLinkProps {
 // page: HTML of the model must not run on our origin
 export function DownloadLink({ path, children }: DownloadLinkProps) {
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (!isFile(path)) {
-      e.preventDefault()
-      return useGlobalStore.getState().chat.notify(`no such file: ${path}`)
-    }
-    const content = files.read(path).toWellFormed() // encodeURIComponent throws for half emojis
-    e.currentTarget.href = `data:text/plain;charset=utf-8,${encodeURIComponent(content)}`
+    e.preventDefault()
+    void download(path)
   }
   return (
     <a href="#" download={path.split("/").at(-1)} className={LINK_CLASS} onClick={onClick}>
@@ -28,7 +24,16 @@ export function DownloadLink({ path, children }: DownloadLinkProps) {
   )
 }
 
-// All files as a zip, also with their content when clicked
+async function download(path: string) {
+  try {
+    const content = await files.read(path)
+    downloadBlob(new Blob([content], { type: "text/plain;charset=utf-8" }), path.split("/").at(-1)!)
+  } catch (e) {
+    useGlobalStore.getState().chat.notify(e instanceof Error ? e.message : String(e))
+  }
+}
+
+// All files in memory as a zip, also with their content when clicked
 export const DownloadAllLink = ({ children }: { children: ReactNode }) => (
   <button className={LINK_CLASS} onClick={downloadAll}>
     {children}
@@ -46,10 +51,10 @@ async function downloadAll() {
 }
 
 export async function zipFiles() {
-  const contents = files.list().map(({ path }) => [path, files.read(path).toWellFormed()] as const)
+  const contents = files.entries()
   const { default: JSZip } = await import("jszip") // only loaded when needed
   const zip = new JSZip()
-  for (const [path, content] of contents) zip.file(path, content)
+  for (const [path, content] of contents) zip.file(path, content.toWellFormed())
   return zip.generateAsync({ type: "blob", compression: "DEFLATE" })
 }
 

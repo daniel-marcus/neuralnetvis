@@ -5,7 +5,7 @@ import type { BuiltInTool } from "../types"
 export const runPythonTool: BuiltInTool = {
   name: "run_python",
   description:
-    "Run Python code and get its output. Only the standard library, no network. Can open the files of your scratchpad",
+    "Run Python code and get its output. Only the standard library, no network. Can open the available files",
   note: "sandboxed, 9 MB download",
   parameters: {
     type: "object",

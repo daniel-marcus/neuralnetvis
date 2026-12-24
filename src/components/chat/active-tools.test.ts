@@ -3,7 +3,7 @@ import { BROWSER_MODELS } from "@/store/chat"
 import { getActiveTools } from "./active-tools"
 
 const [LFM2, LFM3] = BROWSER_MODELS.map((m) => m.name)
-const FILE_TOOLS = ["list_files", "read_file", "write_file", "edit_file"]
+const FILE_TOOLS = ["list_files", "search_files", "read_file", "write_file", "edit_file"]
 const getNames = (modelName: string, switches = {}) =>
   getActiveTools(modelName, switches).map((t) => t.name)
 

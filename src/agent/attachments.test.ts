@@ -21,13 +21,13 @@ describe("addUserFile", () => {
     expect(await add("2")).toBe("a-2.csv")
     expect(await add("3")).toBe("a-3.csv")
     expect(await add("2")).toBe("a-2.csv")
-    expect(files.read("a.csv")).toBe("1")
+    expect(await files.read("a.csv")).toBe("1")
   })
 
   it("normalizes line breaks", async () => {
     const files = new FileStore()
     await addUserFile(files, new File(["a\r\nb"], "a.txt"))
-    expect(files.read("a.txt")).toBe("a\nb")
+    expect(await files.read("a.txt")).toBe("a\nb")
   })
 
   it("rejects binary and too large files", async () => {
@@ -58,39 +58,48 @@ describe("attachFiles", () => {
   files.write("small.txt", "hello")
   files.write("dir/large.csv", "a,b\n" + "1,2\n".repeat(1000))
 
-  it("keeps texts without known files", () => {
+  it("keeps texts without known files", async () => {
     for (const text of ["hi", "@nope.txt", "me@small.txt", "small.txt", "@", "@/"]) {
-      expect(attachFiles(text, files, TOOLS)).toBe(text)
+      expect(await attachFiles(text, files, TOOLS)).toBe(text)
     }
   })
 
-  it("adds small files completely and only once", () => {
+  it("adds small files completely and only once", async () => {
     const text = "Compare (@small.txt) with @small.txt."
-    expect(attachFiles(text, files, TOOLS)).toBe(
+    expect(await attachFiles(text, files, TOOLS)).toBe(
       `${text}\n\n[Attached file: small.txt, 5 characters]\nhello`,
     )
   })
 
-  it("adds the first lines of larger files and the active tools to read them", () => {
+  it("adds the first lines of larger files and the active tools to read them", async () => {
     const start = "@dir/large.csv\n\n[Attached file: dir/large.csv, 4004 characters. Use "
     const end = " to read it, it starts with:]\na,b\n1,2\n1,2\n1,2\n1,2..."
     const attach = (tools: string[]) => attachFiles("@dir/large.csv", files, tools)
-    expect(attach(TOOLS)).toBe(`${start}read_file or run_python${end}`)
-    expect(attach(["run_python", "calculate"])).toBe(`${start}run_python${end}`)
+    expect(await attach(TOOLS)).toBe(`${start}read_file or run_python${end}`)
+    expect(await attach(["run_python", "calculate"])).toBe(`${start}run_python${end}`)
   })
 
-  it("adds more of them without such tools", () => {
-    const message = attachFiles("@dir/large.csv", files, ["calculate"])
+  it("adds more of them without such tools", async () => {
+    const message = await attachFiles("@dir/large.csv", files, ["calculate"])
     expect(message).toContain("Only the first 2000 are shown")
     expect(message.length).toBeGreaterThan(2000)
     expect(message.length).toBeLessThan(2200)
   })
 
-  it("limits the size of all files together", () => {
+  it("limits the size of all files together", async () => {
     const many = new FileStore()
     const names = Array.from({ length: 10 }, (_, i) => `${i}.txt`)
     for (const name of names) many.write(name, "x".repeat(900))
     const text = names.map((name) => `@${name}`).join(" ")
-    expect(attachFiles(text, many, []).length).toBeLessThan(5000)
+    expect((await attachFiles(text, many, [])).length).toBeLessThan(5000)
+  })
+
+  it("tells why a file of a folder can't be read", async () => {
+    const store = new FileStore()
+    const read = () => Promise.reject(new Error("not a text file"))
+    store.mount({ name: "repo", files: new Map([["a.dat", read]]) })
+    expect(await attachFiles("@a.dat", store, TOOLS)).toBe(
+      "@a.dat\n\n[Attached file: a.dat, can't be read: not a text file]",
+    )
   })
 })

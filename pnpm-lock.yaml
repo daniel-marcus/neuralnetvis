@@ -245,6 +245,9 @@ importers:
       idb:
         specifier: ^8.0.4
         version: 8.0.4
+      ignore:
+        specifier: ^7.0.18
+        version: 7.0.18
       jsfive:
         specifier: ^0.4.2
         version: 0.4.2
@@ -2339,6 +2342,10 @@ packages:
 
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
+
+  ignore@7.0.18:
+    resolution: {integrity: sha512-bI/oTzsM5+A0ZoAToYlhqkGAsbmxf8P2umUxhZXW12h2OzBYmy5BqRITFzd7FIzbS7fK15X4t6JmyzXgzdel+g==}
+    engines: {node: '>= 4'}
 
   immediate@3.0.6:
     resolution: {integrity: sha512-XXOFtyqDjNDAQxVfYxuF7g9Il/IbWmmlQg2MYKOH8ExIT1qg6xc4zyS3HaEEATgs1btfzxq15ciUiY7gjSXRGQ==}
@@ -5102,6 +5109,8 @@ snapshots:
   idb@8.0.4: {}
 
   ieee754@1.2.1: {}
+
+  ignore@7.0.18: {}
 
   immediate@3.0.6: {}
 

@@ -319,6 +319,7 @@ function StatusLine() {
   const contextTokens = useGlobalStore((s) => s.chat.contextTokens)
   const toolSwitches = useGlobalStore((s) => s.chat.toolSwitches)
   const systemPrompt = useGlobalStore((s) => s.chat.systemPrompt)
+  const folderName = useGlobalStore((s) => s.chat.folderName)
   const temperature = useGlobalStore((s) => getChatOptions(s.chat).temperature)
   const isThinkingOff = useGlobalStore(
     (s) => s.chat.options.thinking === false && canThink(s.chat.modelName),
@@ -331,6 +332,7 @@ function StatusLine() {
     `temperature ${temperature}`,
     isThinkingOff && "thinking off",
     systemPrompt && "system prompt",
+    folderName && `folder ${folderName}`,
   ]
   return <Hint>{parts.filter(Boolean).join(" · ")}</Hint>
 }

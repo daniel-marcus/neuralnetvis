@@ -85,6 +85,7 @@ interface ChatState {
   ollamaError?: string // of the last listing
   panel?: string // the command whose options are shown at the prompt
   notice?: ReactNode[] // lines at the prompt until the next input, not part of the conversation
+  folderName?: string // of the mounted folder, see FileStore.mount
   model: ChatModelState
   isRunning: boolean
 }
@@ -158,7 +159,8 @@ export const createChatSlice: StateCreator<ChatSlice> = (set) => {
         update(({ history }) => ({
           history: history.at(-1) === input ? history : [...history, input],
         })),
-      clear: () => update(() => ({ items: [], messages: [], contextTokens: 0 })),
+      clear: () =>
+        update(() => ({ items: [], messages: [], contextTokens: 0, folderName: undefined })),
     },
   }
 }

@@ -139,6 +139,27 @@ describe("runAgent", () => {
     expect(last).toEqual({ type: "error", message: "no answer after 2 steps" })
   })
 
+  it("asks for an answer before the last step", async () => {
+    const answer = { toolCalls: [call("Berlin"), call("Berlin")] }
+    const { requests, last } = await run([answer, answer, { content: "13" }], { maxSteps: 3 })
+    const results = requests[2].messages.filter((m) => m.role === "tool")
+    const hasNote = results.map((m) => m.content.includes("No more tool calls"))
+    expect(hasNote).toEqual([false, false, false, true])
+    expect(last?.type).toBe("generation")
+  })
+
+  it("asks for an answer if the context is almost full", async () => {
+    const getResult = async (promptTokens: number) => {
+      const stats = { promptTokens, outputTokens: 10 }
+      const { backend, requests } = createBackend([{ toolCalls: [call("Berlin")], stats }, {}])
+      backend.contextLength = 1000
+      for await (const _ of runAgent(backend, { messages: [...messages], tools: [tool] }));
+      return requests[1].messages.at(-1)!.content
+    }
+    expect(await getResult(700)).toBe('{"temperature": 13}')
+    expect(await getResult(800)).toContain("No more tool calls")
+  })
+
   it("ends with the error of the backend, without one if aborted", async () => {
     const controller = new AbortController()
     const backend: ChatBackend = {

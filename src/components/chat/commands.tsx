@@ -1,5 +1,6 @@
 import { listOllamaModels } from "@/agent/backends/ollama"
 import { files } from "@/agent/files"
+import { scanFolder } from "@/agent/folder"
 import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { formatBytes } from "@/utils/helpers"
@@ -27,6 +28,8 @@ interface Command {
   emptyNotice?: string // without any options
   staysOpen?: boolean // to pick several options
 }
+
+const BUSY_NOTICE = "wait for the answer or stop it with Esc first"
 
 const SETTINGS = {
   temperature: { key: "temperature", min: 0, max: 2, hint: "0: always the most likely token" },
@@ -130,7 +133,17 @@ const commands: Record<string, Command> = {
         </>
       )
     },
-    run: printFile,
+    run: (arg) => void printFile(arg),
+  },
+  "/mount": {
+    usage: "/mount [none]",
+    description: "let the model read a local folder, e.g. a code repo (none: remove it again)",
+    run: (arg) => {
+      if (getChat().isRunning) return getChat().notify(BUSY_NOTICE)
+      if (arg === "none") return unmountFolder()
+      if (arg) return getChat().notify("pick the folder in the dialog: /mount")
+      void mountFolder()
+    },
   },
   "/set": {
     usage: "/set [name value]",
@@ -196,10 +209,11 @@ const commands: Record<string, Command> = {
   },
   "/clear": {
     usage: "/clear",
-    description: "start a new conversation, also deletes the files",
+    description:
+      "start a new conversation, also deletes the files in memory and removes the folder",
     run: () => {
       const { isRunning, clear, notify } = getChat()
-      if (isRunning) return notify("wait for the answer or stop it with Esc first")
+      if (isRunning) return notify(BUSY_NOTICE)
       clear()
       files.clear() // the new conversation doesn't know about them
     },
@@ -235,17 +249,18 @@ const commands: Record<string, Command> = {
   },
 }
 
+// only those in memory
 export const getFileInfos = () =>
-  files.list().map(({ path }) => {
-    const bytes = new TextEncoder().encode(files.read(path)).length
+  files.entries().map(([path, content]) => {
+    const bytes = new TextEncoder().encode(content).length
     return { path, bytes, size: formatBytes(bytes) }
   })
 
 // to the conversation: too long for the prompt area
-function printFile(path: string) {
+async function printFile(path: string) {
   const { print, notify } = getChat()
   try {
-    const content = files.read(path)
+    const content = await files.read(path)
     print(
       "", // empty line
       <DownloadLink path={path}>{path}</DownloadLink>,
@@ -254,6 +269,46 @@ function printFile(path: string) {
   } catch (e) {
     notify(getErrorMessage(e))
   }
+}
+
+// not part of TypeScript's DOM types: only in Chromium
+type DirectoryPicker = (options?: {
+  mode?: "read" | "readwrite"
+}) => Promise<FileSystemDirectoryHandle>
+
+async function mountFolder() {
+  const { notify, note, update } = getChat()
+  const { showDirectoryPicker } = window as { showDirectoryPicker?: DirectoryPicker }
+  if (!showDirectoryPicker) return notify("your browser can't open folders, try Chrome or Edge")
+  try {
+    const handle = await showDirectoryPicker({ mode: "read" })
+    notify(<Hint>reading {handle.name}...</Hint>)
+    const folder = await scanFolder(handle)
+    const count = folder.files.size
+    files.mount(folder)
+    update({ folderName: folder.name })
+    note("folder", `folder: ${folder.name} (${count} text files, read-only)`)
+    const hint = (
+      <Hint>
+        Without secrets like .env and files in .gitignore. Changes of the model stay in memory, see
+        /files
+      </Hint>
+    )
+    if (folder.isIncomplete) {
+      notify(`too many files, only the first ${count} are available`, hint)
+    } else notify(hint)
+  } catch (e) {
+    const isCanceled = e instanceof DOMException && e.name === "AbortError"
+    notify(isCanceled ? "no folder selected" : getErrorMessage(e))
+  }
+}
+
+function unmountFolder() {
+  const { folderName, note, notify, update } = getChat()
+  if (!folderName) return notify("no folder is mounted")
+  files.mount(undefined)
+  update({ folderName: undefined })
+  note("folder", "folder: none")
 }
 
 async function switchModel(arg: string) {
@@ -269,7 +324,7 @@ async function switchModel(arg: string) {
   }
   if (!name) return notify(`no such model: ${arg}`, <Hint>/model shows all models</Hint>)
   const { modelName, model, isRunning } = getChat()
-  if (isRunning) return notify("wait for the answer or stop it with Esc first")
+  if (isRunning) return notify(BUSY_NOTICE)
   if (model.status === "none") return notify("still starting, try again in a moment")
   if (name === modelName && model.status === "ready") return notify(`already using ${name}`)
   if (name !== modelName) note("model", `model: ${name}`)

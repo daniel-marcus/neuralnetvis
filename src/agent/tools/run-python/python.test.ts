@@ -94,9 +94,9 @@ open('a.txt', 'w').close()
 open('new.txt', 'a').close()
 open('/out/b.txt').read()`
     expect(await runPython(code, { files })).toEqual({ result: "'3!?'" })
-    expect(files.read("out/b.txt")).toBe("3!?")
-    expect(files.read("a.txt")).toBe("")
-    expect(files.read("new.txt")).toBe("")
+    expect(await files.read("out/b.txt")).toBe("3!?")
+    expect(await files.read("a.txt")).toBe("")
+    expect(await files.read("new.txt")).toBe("")
   })
 
   it("supports pathlib and os", async () => {
@@ -167,14 +167,14 @@ except FileNotFoundError as e:
   ])("throws for %j, without changes", async (code, error) => {
     const files = createFiles({ "a.txt": "a" })
     await expect(runPython(code, { files })).rejects.toThrow(error)
-    expect(files.read("a.txt")).toBe("a")
+    expect(await files.read("a.txt")).toBe("a")
   })
 
   it.each(["raise SyntaxError('a')", "exec('x = (')"])("writes only once: %s", async (code) => {
     const files = createFiles()
     const promise = runPython(`open('a.txt', 'a').write('a')\n${code}`, { files })
     await expect(promise).rejects.toThrow("SyntaxError")
-    expect(files.read("a.txt")).toBe("a")
+    expect(await files.read("a.txt")).toBe("a")
   })
 
   it("can't change files after an abort", { timeout: 10_000 }, async () => {

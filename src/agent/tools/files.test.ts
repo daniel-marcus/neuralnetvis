@@ -6,40 +6,42 @@ import { editFile, listFiles, readFile, writeFile } from "./files"
 beforeEach(() => files.clear()) // shared by all test files
 
 describe("file tools", () => {
-  it("write, append, read and list", () => {
+  it("write, append, read and list", async () => {
     expect(writeFile.run({ path: "/a.txt", content: "a" })).toEqual({ path: "a.txt", chars: 1 })
     writeFile.run({ path: "a.txt", content: "b" })
-    writeFile.run({ path: "a.txt", content: "c", append: true })
-    expect(readFile.run({ path: "a.txt" })).toBe("bc")
-    expect(listFiles.run({})).toEqual({ files: [{ path: "a.txt", chars: 2 }] })
+    await writeFile.run({ path: "a.txt", content: "c", append: true })
+    expect(await readFile.run({ path: "a.txt" })).toBe("bc")
+    expect(listFiles.run({})).toEqual({ files: ["a.txt"] })
   })
 
-  it("cut long files, the rest can be read with an offset", () => {
+  it("cut long files, the rest can be read with an offset", async () => {
     files.write("a.txt", "x".repeat(2000))
-    expect(readFile.run({ path: "a.txt" })).toHaveLength(2000)
-    files.append("a.txt", "yy")
+    expect(await readFile.run({ path: "a.txt" })).toHaveLength(2000)
+    await files.append("a.txt", "yy")
     const cut = `${"x".repeat(2000)}... (truncated, 2002 characters in total, continue with offset 2000)`
-    expect(readFile.run({ path: "a.txt" })).toBe(cut)
-    expect(readFile.run({ path: "a.txt", offset: 2000 })).toBe("yy")
-    expect(readFile.run({ path: "a.txt", offset: "2001" })).toBe("y")
+    expect(await readFile.run({ path: "a.txt" })).toBe(cut)
+    expect(await readFile.run({ path: "a.txt", offset: 2000 })).toBe("yy")
+    expect(await readFile.run({ path: "a.txt", offset: "2001" })).toBe("y")
   })
 
-  it("throw for invalid offsets", () => {
+  it("throw for invalid offsets", async () => {
     files.write("a.txt", "abc")
     for (const offset of [-1, 1.5, "x"]) {
-      expect(() => readFile.run({ path: "a.txt", offset })).toThrow(`invalid offset: ${offset}`)
+      await expect(readFile.run({ path: "a.txt", offset })).rejects.toThrow(
+        `invalid offset: ${offset}`,
+      )
     }
     const error = "offset is after the end (3 characters in total)"
-    expect(() => readFile.run({ path: "a.txt", offset: 3 })).toThrow(error)
+    await expect(readFile.run({ path: "a.txt", offset: 3 })).rejects.toThrow(error)
     files.write("empty.txt", "")
-    expect(readFile.run({ path: "empty.txt", offset: 0 })).toBe("")
+    expect(await readFile.run({ path: "empty.txt", offset: 0 })).toBe("")
   })
 
-  it("edit a part of a file", () => {
+  it("edit a part of a file", async () => {
     files.write("a.txt", "one two three")
     const edit = (old_text: unknown, new_text: unknown) =>
       editFile.run({ path: "/a.txt", old_text, new_text })
-    const output = edit("two", "$& 2") as ToolOutput // no replacement patterns
+    const output = (await edit("two", "$& 2")) as ToolOutput // no replacement patterns
     expect(output).toBeInstanceOf(ToolOutput)
     expect(output.result).toEqual({ path: "a.txt", chars: 14 })
     expect(output.diff).toEqual([
@@ -48,34 +50,58 @@ describe("file tools", () => {
         { type: "add", number: 1, text: "one $& 2 three" },
       ],
     ])
-    expect(files.read("a.txt")).toBe("one $& 2 three")
-    edit(" $& 2", "")
-    expect(files.read("a.txt")).toBe("one three")
+    expect(await files.read("a.txt")).toBe("one $& 2 three")
+    await edit(" $& 2", "")
+    expect(await files.read("a.txt")).toBe("one three")
   })
 
-  it("don't edit without a single match", () => {
+  it("don't edit without a single match", async () => {
     files.write("a.txt", "aaa b")
-    const edit = (args: object) => () => editFile.run({ path: "a.txt", new_text: "x", ...args })
-    expect(edit({ old_text: "c" })).toThrow("old_text not found")
-    expect(edit({ old_text: "aa" })).toThrow("old_text occurs more than once") // overlapping
-    expect(edit({ old_text: "" })).toThrow("old_text is empty")
-    expect(edit({ old_text: "b", new_text: "b" })).toThrow("old_text and new_text are the same")
-    expect(edit({})).toThrow("old_text is missing")
-    expect(edit({ old_text: "b", new_text: undefined })).toThrow("new_text is missing")
-    expect(edit({ path: "b.txt", old_text: "b" })).toThrow("no such file: b.txt")
-    expect(files.read("a.txt")).toBe("aaa b")
+    const edit = (args: object) => editFile.run({ path: "a.txt", new_text: "x", ...args })
+    await expect(edit({ old_text: "c" })).rejects.toThrow("old_text not found")
+    await expect(edit({ old_text: "aa" })).rejects.toThrow("old_text occurs more than once") // overlapping
+    await expect(edit({ old_text: "" })).rejects.toThrow("old_text is empty")
+    await expect(edit({ old_text: "b", new_text: "b" })).rejects.toThrow(
+      "old_text and new_text are the same",
+    )
+    await expect(edit({})).rejects.toThrow("old_text is missing")
+    await expect(edit({ old_text: "b", new_text: undefined })).rejects.toThrow(
+      "new_text is missing",
+    )
+    await expect(edit({ path: "b.txt", old_text: "b" })).rejects.toThrow("no such file: b.txt")
+    expect(await files.read("a.txt")).toBe("aaa b")
   })
 
-  it("accept empty content and objects", () => {
+  it("accept empty content and objects", async () => {
     expect(writeFile.run({ path: "a.txt", content: "" })).toEqual({ path: "a.txt", chars: 0 })
     writeFile.run({ path: "a.json", content: { a: 1 } })
-    expect(files.read("a.json")).toBe('{\n  "a": 1\n}')
+    expect(await files.read("a.json")).toBe('{\n  "a": 1\n}')
   })
 
-  it("throw for missing arguments and files", () => {
+  it("throw for missing arguments and files", async () => {
     expect(() => writeFile.run({ content: "a" })).toThrow("path is missing")
     expect(() => writeFile.run({ path: "a.txt" })).toThrow("content is missing")
-    expect(() => readFile.run({})).toThrow("path is missing")
-    expect(() => readFile.run({ path: "a.txt" })).toThrow("no such file: a.txt")
+    await expect(readFile.run({})).rejects.toThrow("path is missing")
+    await expect(readFile.run({ path: "a.txt" })).rejects.toThrow("no such file: a.txt")
+  })
+
+  it("list large folders by level", () => {
+    for (let i = 0; i < 100; i++) files.write(`src/lib/${i}.ts`, "")
+    files.write("src/index.ts", "")
+    files.write("a.txt", "")
+    const note = "list a directory to see its files"
+    expect(listFiles.run({})).toEqual({ files: ["src/ (101 files)", "a.txt"], note })
+    expect(listFiles.run({ path: "./src" })).toEqual({
+      files: ["src/lib/ (100 files)", "src/index.ts"],
+      note,
+    })
+    const { files: entries, note: cutNote } = listFiles.run({ path: "src/lib/" }) as {
+      files: string[]
+      note: string
+    }
+    expect(entries).toHaveLength(60)
+    expect(cutNote).toContain("only the first 60 of 100")
+    expect(() => listFiles.run({ path: "sr" })).toThrow("no such directory: sr")
+    expect(() => listFiles.run({ path: "a.txt" })).toThrow("not a directory: a.txt")
   })
 })

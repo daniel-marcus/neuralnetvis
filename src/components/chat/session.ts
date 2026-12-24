@@ -176,7 +176,7 @@ export async function sendMessage(text: string) {
     const { systemPrompt, modelName, toolSwitches, options } = getChat()
     const tools = getActiveTools(modelName, toolSwitches)
     const toolNames = backend.supportsTools === false ? [] : tools.map((t) => t.name)
-    addMessage({ role: "user", content: attachFiles(text, files, toolNames) })
+    addMessage({ role: "user", content: await attachFiles(text, files, toolNames) })
     const system: Message[] = systemPrompt ? [{ role: "system", content: systemPrompt }] : []
     const events = runAgent(backend, {
       messages: [...system, ...getChat().messages],

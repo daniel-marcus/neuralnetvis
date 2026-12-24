@@ -10,6 +10,13 @@ import type {
   ToolCall,
 } from "./types"
 
+const MAX_STEPS = 20 // e.g. to find something in a codebase
+const MAX_CONTEXT_USAGE = 0.75 // the rest is for the last tool results and the answer
+
+// At the end of a tool result: the tools stay in the prompt, so that the backend can still use its cache
+const LAST_STEP_NOTE =
+  "(No more tool calls are possible. Answer now with what you have found so far and say what is missing.)"
+
 interface AgentRequest extends Omit<ChatRequest, "tools"> {
   tools?: Tool[]
   maxSteps?: number // generations per request
@@ -19,10 +26,11 @@ interface AgentRequest extends Omit<ChatRequest, "tools"> {
  * Answers the last message: generates until there are no more tool calls (generate -> run tools -> repeat).
  * The messages of the "generation" and "toolResult" events continue the history: append them as they are (no
  * copies), so that the backend recognizes its own answers.
+ * Before the last step, or if the context is almost full, the model is told to answer without more tool calls.
  */
 export async function* runAgent(
   backend: ChatBackend,
-  { messages, tools = [], options, signal, maxSteps = 10 }: AgentRequest,
+  { messages, tools = [], options, signal, maxSteps = MAX_STEPS }: AgentRequest,
 ): AsyncGenerator<AgentEvent, void> {
   const history: Message[] = [...messages]
   for (let step = 0; step < maxSteps; step++) {
@@ -48,10 +56,13 @@ export async function* runAgent(
     const { toolCalls = [] } = result.message
     if (error || signal?.aborted || !toolCalls.length) return
 
-    for (const call of toolCalls) {
+    const isLastNext = step === maxSteps - 2 || isAlmostFull(result, backend.contextLength)
+    for (const [i, call] of toolCalls.entries()) {
       yield { type: "toolCall", call }
       const start = performance.now()
-      const { content, diff, isError } = await runTool(call, tools, signal)
+      const { content: output, diff, isError } = await runTool(call, tools, signal)
+      const hasNote = isLastNext && i === toolCalls.length - 1
+      const content = hasNote ? `${output}\n${LAST_STEP_NOTE}` : output
       const message = { role: "tool", name: call.name, content } as const
       history.push(message)
       yield { type: "toolResult", call, message, diff, isError, ms: performance.now() - start }
@@ -60,6 +71,9 @@ export async function* runAgent(
   }
   yield { type: "error", message: `no answer after ${maxSteps} steps` }
 }
+
+const isAlmostFull = ({ stats }: ChatResult, contextLength = Infinity) =>
+  stats.promptTokens + stats.outputTokens > contextLength * MAX_CONTEXT_USAGE
 
 function getResultError({ error, finishReason, stats }: ChatResult) {
   if (error) return error

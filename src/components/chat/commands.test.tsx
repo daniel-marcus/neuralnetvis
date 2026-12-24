@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { beforeEach, describe, expect, test } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { files } from "@/agent/files"
 import { useGlobalStore } from "@/store"
 import { getMenu, runCommand } from "./commands"
@@ -94,10 +94,10 @@ describe("/files", () => {
     expect(getMenu("", "/files")?.footer).toBeUndefined()
   })
 
-  test("prints a file to the conversation", () => {
+  test("prints a file to the conversation", async () => {
     files.write("a.txt", "abc")
     run("/files a.txt")
-    expect(getItems()).toEqual(["", "a.txt", "abc"])
+    await vi.waitFor(() => expect(getItems()).toEqual(["", "a.txt", "abc"]))
   })
 })
 
@@ -143,5 +143,43 @@ describe("/thinking", () => {
     update({ modelName: "LFM2.5-350M" })
     run("/thinking off")
     expect(getNotice()).toEqual(["no effect on LFM2.5-350M, it never thinks"])
+  })
+})
+
+describe("/mount", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const createHandle = () => ({
+    kind: "directory",
+    name: "repo",
+    async *entries() {
+      yield ["a.txt", { kind: "file", getFile: async () => new File(["abc"], "a.txt") }]
+    },
+  })
+
+  test("mounts the picked folder read-only until /mount none or /clear", async () => {
+    const showDirectoryPicker = vi.fn(async () => createHandle())
+    vi.stubGlobal("window", { showDirectoryPicker })
+    run("/mount")
+    await vi.waitFor(() => expect(getChat().folderName).toBe("repo"))
+    expect(showDirectoryPicker).toHaveBeenCalledWith({ mode: "read" })
+    expect(getItems()).toEqual(["folder: repo (1 text files, read-only)"])
+    expect(await files.read("a.txt")).toBe("abc")
+
+    run("/mount none")
+    expect(files.has("a.txt")).toBe(false)
+    expect(getChat().folderName).toBeUndefined()
+
+    run("/mount")
+    await vi.waitFor(() => expect(files.has("a.txt")).toBe(true))
+    run("/clear")
+    expect(files.has("a.txt")).toBe(false)
+    expect(getChat().folderName).toBeUndefined()
+  })
+
+  test("needs a browser with the API", () => {
+    vi.stubGlobal("window", {})
+    run("/mount")
+    expect(getNotice()?.[0]).toContain("try Chrome or Edge")
   })
 })
