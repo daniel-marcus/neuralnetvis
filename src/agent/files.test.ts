@@ -46,12 +46,12 @@ describe("FileStore", () => {
 
   it("limits the size of a file and of all files, without changes", () => {
     const files = new FileStore()
-    const full = "x".repeat(100_000)
-    for (let i = 0; i < 10; i++) files.write(`${i}.txt`, full)
+    const full = "x".repeat(1_000_000)
+    for (let i = 0; i < 5; i++) files.write(`${i}.txt`, full)
     expect(() => files.append("0.txt", "x")).toThrow("file too large")
-    expect(() => files.write("10.txt", "x")).toThrow("no space left")
+    expect(() => files.write("5.txt", "x")).toThrow("no space left")
     expect(files.read("0.txt")).toBe(full)
-    expect(files.has("10.txt")).toBe(false)
+    expect(files.has("5.txt")).toBe(false)
     files.write("0.txt", full) // replaced, not added
   })
 })

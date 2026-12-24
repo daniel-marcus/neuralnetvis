@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { useRouter } from "next/navigation"
+import { addUserFile } from "@/agent/attachments"
+import { files } from "@/agent/files"
 import { useGlobalStore } from "@/store"
 import { isEditable } from "@/utils/key-command"
 import { TERMINAL_PATH } from "../terminal"
@@ -14,6 +16,7 @@ import {
 } from "../tui"
 import { getActiveTools } from "./active-tools"
 import { getMenu, Hint, runCommand } from "./commands"
+import { DropZone } from "./drop-zone"
 import { loadModel, sendMessage, stop } from "./session"
 import { canThink, getBrowserModel, getChatOptions } from "@/store/chat"
 
@@ -104,6 +107,13 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
     if (key === "Tab") return () => option && complete(option)
   }
 
+  const onDrop = async (dropped: File[]) => {
+    closeMenu()
+    const { mentions, errors } = await addFiles(dropped)
+    if (mentions.length) promptRef.current?.insertWord(mentions.join(" "))
+    update({ notice: errors.length ? errors : undefined })
+  }
+
   const onInterrupt = (value: string) => {
     if (!closeMenu() && !stop() && !value) exit()
   }
@@ -125,6 +135,7 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
 
   return (
     <>
+      <DropZone onDrop={(dropped) => void onDrop(dropped)} />
       {menu ? (
         <div className="pt-[0.5lh]">
           <SelectList
@@ -181,6 +192,22 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
 }
 
 const PromptLabel = () => <span className="text-marker font-bold">{"> "}</span>
+
+async function addFiles(dropped: File[]) {
+  const mentions: string[] = []
+  const errors: string[] = []
+  for (const file of dropped) {
+    try {
+      const { path } = await addUserFile(files, file)
+      mentions.push(`@${path}`)
+    } catch (e) {
+      // DOMException: can't be read, e.g. a folder
+      const isUnreadable = e instanceof DOMException || !(e instanceof Error)
+      errors.push(isUnreadable ? `can't read ${file.name}` : e.message)
+    }
+  }
+  return { mentions, errors }
+}
 
 // returns the next input line, if any
 function submit(value: string, exit: () => void): string | void {

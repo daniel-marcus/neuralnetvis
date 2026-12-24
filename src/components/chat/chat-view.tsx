@@ -27,7 +27,7 @@ export function ChatView() {
         Chat with {modelName},{" "}
         {getBrowserModel(modelName) ? "right in your browser" : "served by Ollama"}
       </div>
-      <Hint>type a message, or / to see available commands</Hint>
+      <Hint>type a message, drop text files to attach them, or / to see available commands</Hint>
       {withPreviousResults(items).map(({ item, previous }) =>
         item.type === "turn" ? (
           <TurnView key={item.id} turn={item.turn} previous={previous} showTrace={showTraces} />

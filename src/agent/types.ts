@@ -76,6 +76,7 @@ export type ChatChunk =
 export interface ChatBackend {
   name: string
   contextLength?: number
+  supportsTools?: boolean // false: ignores them (default: true)
   chat: (request: ChatRequest) => AsyncGenerator<ChatChunk, void>
 }
 

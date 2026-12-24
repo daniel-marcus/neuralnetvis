@@ -79,7 +79,7 @@ interface OllamaOptions {
 export class OllamaBackend implements ChatBackend {
   name: string
   contextLength: number
-  private supportsTools: boolean
+  readonly supportsTools: boolean
   private tokensPerChar = 1 / CHARS_PER_TOKEN // of the last prompt
 
   constructor({ name, contextLength, supportsTools }: OllamaOptions) {

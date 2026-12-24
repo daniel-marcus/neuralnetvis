@@ -89,7 +89,7 @@ describe("/files", () => {
   test("has no summary for a single file and no panel without files", () => {
     run("/files")
     expect(getChat().panel).toBeUndefined()
-    expect(getNotice()).toEqual(["no files yet, the model can write some"])
+    expect(getNotice()).toEqual(["no files yet: drop some here or let the model write them"])
     files.write("a.txt", "")
     expect(getMenu("", "/files")?.footer).toBeUndefined()
   })

@@ -5,6 +5,8 @@ import { lfm2Format } from "@/agent/backends/lfm2-template"
 import { lfm3Format } from "@/agent/backends/lfm3-template"
 import { loadOllamaBackend } from "@/agent/backends/ollama"
 import { TfjsTokenModel } from "@/agent/backends/tfjs"
+import { attachFiles } from "@/agent/attachments"
+import { files } from "@/agent/files"
 import { runAgent } from "@/agent/loop"
 import { createTurn, reduceTurn } from "@/agent/turn"
 import { loadPretrained } from "@/model/load-pretrained"
@@ -169,14 +171,16 @@ export async function sendMessage(text: string) {
   const current = session
   current.running = controller
   update({ isRunning: true })
-  addMessage({ role: "user", content: text })
-  const id = addTurn(createTurn(text))
+  const id = addTurn(createTurn(text)) // as typed, the model also gets the mentioned files
   try {
-    const { messages, systemPrompt, modelName, toolSwitches, options } = getChat()
+    const { systemPrompt, modelName, toolSwitches, options } = getChat()
+    const tools = getActiveTools(modelName, toolSwitches)
+    const toolNames = backend.supportsTools === false ? [] : tools.map((t) => t.name)
+    addMessage({ role: "user", content: attachFiles(text, files, toolNames) })
     const system: Message[] = systemPrompt ? [{ role: "system", content: systemPrompt }] : []
     const events = runAgent(backend, {
-      messages: [...system, ...messages],
-      tools: getActiveTools(modelName, toolSwitches),
+      messages: [...system, ...getChat().messages],
+      tools,
       options: getChatOptions({ modelName, options }),
       signal: controller.signal,
     })

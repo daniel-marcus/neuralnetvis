@@ -163,7 +163,7 @@ except FileNotFoundError as e:
     ["import os\nos.environ['HOME']", "not supported"],
     ["open('a.txt', 'wb')", "PermissionError"],
     ["from pathlib import Path\nlist(Path('.').glob('*'))", "use os.listdir"],
-    ["open('a.txt', 'a').write('x' * 100_000)", "file too large"],
+    ["open('a.txt', 'a').write('x' * 1_000_000)", "file too large"],
   ])("throws for %j, without changes", async (code, error) => {
     const files = createFiles({ "a.txt": "a" })
     await expect(runPython(code, { files })).rejects.toThrow(error)

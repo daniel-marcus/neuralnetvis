@@ -1,7 +1,8 @@
-// A small virtual file system for text files, the scratchpad of the model. Only in memory
+// A small virtual file system for text files, the scratchpad of the model, also for files of the
+// user (see attachments.ts). Only in memory
 
-const MAX_FILE_CHARS = 100_000
-const MAX_TOTAL_CHARS = 1_000_000
+const MAX_FILE_CHARS = 1_000_000
+const MAX_TOTAL_CHARS = 5_000_000
 
 export interface FileInfo {
   path: string
@@ -20,15 +21,18 @@ export class FileStore {
 
   write(path: string, content: string): FileInfo {
     const key = normalizePath(path)
-    if (content.length > MAX_FILE_CHARS) {
-      throw new Error(`file too large: ${key} (max. ${MAX_FILE_CHARS} characters)`)
-    }
+    this.checkSize(key, content.length)
     const otherChars = this.list().reduce((sum, f) => (f.path === key ? sum : sum + f.chars), 0)
     if (otherChars + content.length > MAX_TOTAL_CHARS) {
       throw new Error(`no space left (max. ${MAX_TOTAL_CHARS} characters in all files)`)
     }
     this.contents.set(key, content)
     return { path: key, chars: content.length }
+  }
+
+  checkSize(path: string, chars: number) {
+    if (chars <= MAX_FILE_CHARS) return
+    throw new Error(`file too large: ${path} (max. ${MAX_FILE_CHARS} characters)`)
   }
 
   // creates the file, if necessary

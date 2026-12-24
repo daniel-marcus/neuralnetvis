@@ -8,6 +8,7 @@ export interface Completion {
 
 export interface PromptHandle {
   setInput: (value: string) => void
+  insertWord: (word: string) => void // at the cursor, with spaces around it. Focusses the input
 }
 
 interface PromptInputProps {
@@ -84,12 +85,15 @@ export function PromptInput({
   }
 
   // replaces the selection, if any
-  const insertText = (text: string) => {
+  const insertText = (text: string, isWord = false) => {
     const el = inputRef.current
     const { start, end } = (el && getSelectionOffsets(el)) ?? { start: caret, end: caret }
     histIdx.current = null
-    const newStart = value.slice(0, start) + text
+    const before = value.slice(0, start)
+    const space = isWord && /\S$/.test(before) ? " " : ""
+    const newStart = before + space + text + (isWord ? " " : "")
     setInput(newStart + value.slice(end), newStart.length)
+    return newStart.length
   }
 
   const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
@@ -108,6 +112,13 @@ export function PromptInput({
     setInput: (newValue) => {
       histIdx.current = null
       setInput(newValue)
+    },
+    insertWord: (word) => {
+      const newCaret = insertText(word, true)
+      const el = inputRef.current
+      if (!el) return
+      el.focus({ preventScroll: true })
+      placeCaret(el, newCaret) // focus may have moved it
     },
   }))
 

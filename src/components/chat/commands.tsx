@@ -109,8 +109,8 @@ const commands: Record<string, Command> = {
   },
   "/files": {
     usage: "/files [path]",
-    description: "show or download the files of the model",
-    emptyNotice: "no files yet, the model can write some",
+    description: "show or download your files and those of the model",
+    emptyNotice: "no files yet: drop some here or let the model write them",
     getOptions: () => {
       const infos = getFileInfos()
       const width = Math.max(...infos.map((f) => f.size.length))
@@ -196,12 +196,12 @@ const commands: Record<string, Command> = {
   },
   "/clear": {
     usage: "/clear",
-    description: "start a new conversation, without the files",
+    description: "start a new conversation, also deletes the files",
     run: () => {
       const { isRunning, clear, notify } = getChat()
       if (isRunning) return notify("wait for the answer or stop it with Esc first")
       clear()
-      files.clear() // the model doesn't know about them anymore
+      files.clear() // the new conversation doesn't know about them
     },
   },
   "/help": {
@@ -216,6 +216,7 @@ const commands: Record<string, Command> = {
             {c.description}
           </>
         )),
+        <Hint>Drop text files anywhere to attach them, @name mentions one again</Hint>,
         <Hint>Shift+Enter starts a new line</Hint>,
         <Hint>Tab completes a command, ↑/↓ select an option or a previous input</Hint>,
         <Hint>
