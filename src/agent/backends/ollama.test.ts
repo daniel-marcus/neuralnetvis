@@ -242,7 +242,7 @@ describe("models", () => {
   })
 
   it.each([
-    [262144, 8192],
+    [262144, 16384],
     [4096, 4096],
   ])("limits a context of %i tokens to %i", async (length, expected) => {
     mockFetch(() => Response.json({ model_info: { "lfm3.context_length": length } }))

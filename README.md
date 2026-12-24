@@ -63,7 +63,7 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 
 LFM2.5-350M is a very small model: expect wrong answers, and tools that are skipped or called with wrong arguments. Its chat context is limited to 2,048 tokens, that of LFM3-1.7B to 16,384.
 
-Ollama is expected at `http://localhost:11434`, with a context of up to 8,192 tokens. By default, it only allows pages from `localhost`. To use it from another origin, start it with e.g. `OLLAMA_ORIGINS=https://neuralnetvis.app ollama serve`. The traces don't contain the exact prompts then.
+Ollama is expected at `http://localhost:11434`, with a context of up to 16,384 tokens. By default, it only allows pages from `localhost`. To use it from another origin, start it with e.g. `OLLAMA_ORIGINS=https://neuralnetvis.app ollama serve`. The traces don't contain the exact prompts then.
 
 ## Development
 

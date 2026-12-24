@@ -14,7 +14,7 @@ import type {
 export const OLLAMA_URL = "http://localhost:11434"
 
 // For the whole chat. Less than most models could handle: a longer context needs more memory
-const MAX_CONTEXT_LENGTH = 8192
+const MAX_CONTEXT_LENGTH = 16384
 
 const CHARS_PER_TOKEN = 4 // rough guess, until the first answer
 
