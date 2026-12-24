@@ -5,7 +5,7 @@ import { lfm2Format } from "@/agent/backends/lfm2-template"
 import { lfm3Format } from "@/agent/backends/lfm3-template"
 import { loadOllamaBackend } from "@/agent/backends/ollama"
 import { TfjsTokenModel } from "@/agent/backends/tfjs"
-import { attachFiles } from "@/agent/attachments"
+import { attachFiles, findMentions } from "@/agent/attachments"
 import { files } from "@/agent/files"
 import { runAgent } from "@/agent/loop"
 import { createTurn, reduceTurn } from "@/agent/turn"
@@ -171,7 +171,7 @@ export async function sendMessage(text: string) {
   const current = session
   current.running = controller
   update({ isRunning: true })
-  const id = addTurn(createTurn(text)) // as typed, the model also gets the mentioned files
+  const id = addTurn(createTurn(text, findMentions(text, files))) // as typed, the model also gets the mentioned files
   try {
     const { systemPrompt, modelName, toolSwitches, options } = getChat()
     const tools = getActiveTools(modelName, toolSwitches)

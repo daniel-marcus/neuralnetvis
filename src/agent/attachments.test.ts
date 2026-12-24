@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { addUserFile, attachFiles } from "./attachments"
+import { addUserFile, attachFiles, findMentions } from "./attachments"
 import { FileStore } from "./files"
 
 const TOOLS = ["read_file", "run_python"]
@@ -38,6 +38,18 @@ describe("addUserFile", () => {
     await expect(add("x".repeat(1_000_001))).rejects.toThrow("file too large")
     await expect(add("x".repeat(4_000_000))).rejects.toThrow("file too large")
     expect(files.list()).toEqual([])
+  })
+})
+
+describe("findMentions", () => {
+  it("finds existing files, without the end of a sentence", () => {
+    const files = new FileStore()
+    files.write("a.txt", "")
+    expect(findMentions("@a.txt or @b.txt, (@a.txt).", files)).toEqual([
+      { path: "a.txt", start: 0, end: 6 },
+      { path: "a.txt", start: 19, end: 25 },
+    ])
+    expect(findMentions("@a.txt.", files)).toEqual([{ path: "a.txt", start: 0, end: 6 }])
   })
 })
 

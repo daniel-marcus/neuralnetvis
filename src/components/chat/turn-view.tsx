@@ -7,7 +7,7 @@ import {
   type ToolRun,
   type Turn,
 } from "@/agent/turn"
-import { Spinner, useFrame } from "../tui"
+import { Highlighted, Spinner, useFrame } from "../tui"
 import { Hint } from "./commands"
 import { DiffView } from "./diff-view"
 import { Markdown } from "./markdown"
@@ -31,7 +31,9 @@ export const TurnView = memo(function TurnView({ turn, previous, showTrace }: Tu
     <div className="mt-[1lh]">
       <div>
         <span className="text-marker font-bold">{"> "}</span>
-        <span className="text-white">{turn.prompt}</span>
+        <span className="text-white">
+          <Highlighted text={turn.prompt} ranges={turn.mentions} />
+        </span>
       </div>
       {steps.map((step, i) => (
         <StepView key={i} step={step} />

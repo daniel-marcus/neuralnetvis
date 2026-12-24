@@ -1,3 +1,4 @@
+import type { Mention } from "./attachments"
 import type { DiffHunk } from "./diff"
 import type { AgentEvent, ChatResult, ToolCall } from "./types"
 
@@ -23,12 +24,18 @@ export interface Step {
 
 export interface Turn {
   prompt: string
+  mentions?: Mention[] // of files in the prompt, as they existed when it was sent
   steps: Step[]
   error?: string
   isRunning: boolean
 }
 
-export const createTurn = (prompt: string): Turn => ({ prompt, steps: [], isRunning: true })
+export const createTurn = (prompt: string, mentions?: Mention[]): Turn => ({
+  prompt,
+  mentions,
+  steps: [],
+  isRunning: true,
+})
 
 export function reduceTurn(turn: Turn, event: AgentEvent): Turn {
   if (event.type === "error") return { ...turn, error: event.message }

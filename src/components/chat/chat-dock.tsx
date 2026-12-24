@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { useRouter } from "next/navigation"
-import { addUserFile } from "@/agent/attachments"
+import { addUserFile, findMentions } from "@/agent/attachments"
 import { files } from "@/agent/files"
 import { useGlobalStore } from "@/store"
 import { isEditable } from "@/utils/key-command"
@@ -17,6 +17,7 @@ import {
 import { getActiveTools } from "./active-tools"
 import { getMenu, Hint, runCommand } from "./commands"
 import { DropZone } from "./drop-zone"
+import { getMentionMenu } from "./mention-menu"
 import { loadModel, sendMessage, stop } from "./session"
 import { canThink, getBrowserModel, getChatOptions } from "@/store/chat"
 
@@ -36,11 +37,13 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
   )
   const promptRef = useRef<PromptHandle>(null)
   const [input, setInput] = useState("")
+  const [caret, setCaret] = useState(0)
   const [isSuggesting, setIsSuggesting] = useState(false) // while typing, not in the history
   const [selected, setSelected] = useState<string>() // default: see getMenu
   const router = useRouter()
 
-  const menu = panel || isSuggesting ? getMenu(input, panel) : undefined
+  const mentionMenu = isSuggesting && !panel ? getMentionMenu(input, caret) : undefined
+  const menu = mentionMenu ?? (panel || isSuggesting ? getMenu(input, panel) : undefined)
   const options = menu?.options ?? []
   const foundIdx = options.findIndex((o) => o.value === selected)
   const selectedIdx = foundIdx >= 0 ? foundIdx : (menu?.defaultIdx ?? 0)
@@ -50,6 +53,8 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
   useEffect(() => onOpen?.(), [command, onOpen])
 
   useEffect(() => () => getChat().update({ panel: undefined, notice: undefined }), [])
+
+  const isMessage = !panel && !input.startsWith("/")
 
   const exit = () => router.push(TERMINAL_PATH)
 
@@ -77,7 +82,15 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
     return submit(value, exit)
   }
 
+  const insertMention = (path: string) => {
+    if (!mentionMenu) return
+    const { start, end } = mentionMenu.range
+    const isSpaceNext = input[end] === " "
+    promptRef.current?.replace({ start, end: isSpaceNext ? end + 1 : end }, `@${path} `)
+  }
+
   const pick = ({ value }: SelectOption) => {
+    if (mentionMenu) return insertMention(value)
     const line = command ? `${command} ${value}` : value
     setSelected(value)
     update({ notice: undefined })
@@ -91,6 +104,7 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
   }
 
   const complete = ({ value }: SelectOption) => {
+    if (mentionMenu) return insertMention(value)
     if (panel) return // the input is only the filter
     promptRef.current?.setInput(command ? `${command} ${value} ` : `${value} `)
     setIsSuggesting(true)
@@ -140,7 +154,7 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
         <div className="pt-[0.5lh]">
           <SelectList
             id={MENU_ID}
-            ariaLabel={command ?? "Commands"}
+            ariaLabel={mentionMenu ? "Files" : (command ?? "Commands")}
             options={options}
             selectedIdx={selectedIdx}
             onSelect={(option) => setSelected(option.value)}
@@ -181,6 +195,8 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
           isAllowedWhenBusy={(value) => value.trim().startsWith("/")}
           activeDescendant={options.length ? getOptionId(MENU_ID, selectedIdx) : undefined}
           onChange={onChange}
+          onCaretChange={setCaret}
+          highlights={isMessage ? findMentions(input, files) : undefined}
           getKeyAction={getKeyAction}
           onSubmit={onSubmit}
           onInterrupt={onInterrupt}

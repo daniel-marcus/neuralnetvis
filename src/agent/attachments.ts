@@ -9,6 +9,14 @@ const MAX_CHARS_WITHOUT_TOOLS = 2000 // the model can't read the rest
 const MAX_TOTAL_CHARS = 3000 // of all files in a message: the context of the model is small
 
 const MENTION = /(?<![\p{L}\p{N}_])@([\p{L}\p{N}._/-]+)/gu // not in mail addresses
+const MENTION_BEFORE_CARET = /(?<![\p{L}\p{N}_])@([\p{L}\p{N}._/-]*)$/u
+const PATH_START = /^[\p{L}\p{N}._/-]*/u
+
+export interface Mention {
+  path: string
+  start: number // of the @
+  end: number // exclusive
+}
 
 /** Never replaces another file: a second data.csv gets data-2.csv. Throws if it isn't a text file. */
 export async function addUserFile(files: FileStore, file: File): Promise<FileInfo> {
@@ -60,13 +68,31 @@ export function attachFiles(text: string, files: FileStore, toolNames: string[])
 }
 
 function getMentionedFiles(text: string, files: FileStore) {
-  const infos = new Map(files.list().map((f) => [f.path, f]))
-  const mentioned = [...text.matchAll(MENTION)].flatMap(
-    // the dot may be the end of the sentence
-    ([, path]) => infos.get(path) ?? infos.get(path.replace(/\.+$/, "")) ?? [],
-  )
-  return [...new Set(mentioned)]
+  const paths = new Set(findMentions(text, files).map((m) => m.path))
+  return files.list().filter((f) => paths.has(f.path))
 }
+
+/** All mentions of existing files */
+export function findMentions(text: string, files: FileStore): Mention[] {
+  const paths = new Set(files.list().map((f) => f.path))
+  return [...text.matchAll(MENTION)].flatMap(({ 1: word, index: start }) => {
+    // the dot may be the end of the sentence
+    const path = [word, word.replace(/\.+$/, "")].find((p) => paths.has(p))
+    return path ? { path, start, end: start + 1 + path.length } : []
+  })
+}
+
+/** The mention that is being typed, the file may not exist. typed: the part of the path before the caret */
+export function findMentionAt(text: string, caret: number): (Mention & { typed: string }) | null {
+  const match = text.slice(0, caret).match(MENTION_BEFORE_CARET)
+  if (!match) return null
+  const [, typed] = match
+  const [rest] = text.slice(caret).match(PATH_START)!
+  return { path: typed + rest, typed, start: match.index!, end: caret + rest.length }
+}
+
+// not e.g. with spaces, as the model may name them
+export const isMentionable = (path: string) => path.match(PATH_START)?.[0] === path
 
 function createNote(
   { path, chars }: FileInfo,

@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react"
+import { Highlighted, type TextRange } from "./highlighted"
 import type { ClipboardEvent, KeyboardEvent, ReactNode, Ref, RefObject } from "react"
 
 export interface Completion {
@@ -9,6 +10,7 @@ export interface Completion {
 export interface PromptHandle {
   setInput: (value: string) => void
   insertWord: (word: string) => void // at the cursor, with spaces around it. Focusses the input
+  replace: (range: TextRange, text: string) => void // the cursor is after the text then. Focusses, too
 }
 
 interface PromptInputProps {
@@ -22,6 +24,8 @@ interface PromptInputProps {
   isAllowedWhenBusy?: (value: string) => boolean // Enter submits these anyway
   activeDescendant?: string // id of the selected option, if the keys control a list
   onChange?: (value: string, isTyped: boolean) => void // isTyped: not set by a key or the history
+  onCaretChange?: (caret: number) => void // also with a new value
+  highlights?: TextRange[] // of the value
   getKeyAction?: (key: string) => (() => void) | undefined // takes precedence over the own ones
   onSubmit: (value: string) => string | void // returns the next line, e.g. to edit it (default: empty)
   onInterrupt: (value: string) => void // ^C
@@ -43,6 +47,8 @@ export function PromptInput({
   isAllowedWhenBusy,
   activeDescendant,
   onChange,
+  onCaretChange,
+  highlights,
   getKeyAction: getOuterKeyAction,
   onSubmit,
   onInterrupt,
@@ -108,21 +114,29 @@ export function PromptInput({
     setInput("")
   }
 
+  const focusAt = (newCaret: number) => {
+    const el = inputRef.current
+    if (!el) return
+    el.focus({ preventScroll: true })
+    placeCaret(el, newCaret) // focus may have moved it
+  }
+
   useImperativeHandle(ref, () => ({
     setInput: (newValue) => {
       histIdx.current = null
       setInput(newValue)
     },
-    insertWord: (word) => {
-      const newCaret = insertText(word, true)
-      const el = inputRef.current
-      if (!el) return
-      el.focus({ preventScroll: true })
-      placeCaret(el, newCaret) // focus may have moved it
+    insertWord: (word) => focusAt(insertText(word, true)),
+    replace: ({ start, end }, text) => {
+      histIdx.current = null
+      setInput(value.slice(0, start) + text + value.slice(end), start + text.length)
+      focusAt(start + text.length)
     },
   }))
 
   useEffect(() => onActivity?.(), [value, onActivity])
+
+  useEffect(() => onCaretChange?.(caret), [caret, onCaretChange])
 
   // the container may limit the height of several lines
   useEffect(() => {
@@ -213,9 +227,9 @@ export function PromptInput({
     <div className="relative">
       {label}
       <span className="text-white">
-        {before}
+        <Highlighted text={before} ranges={highlights} />
         <span ref={cursorRef} className="relative">
-          {atCaret}
+          <Highlighted text={atCaret} ranges={highlights} offset={caret} />
           <span
             key={`${value}-${caret}`} // keep the cursor solid while typing
             aria-hidden
@@ -226,7 +240,7 @@ export function PromptInput({
             }`}
           />
         </span>
-        {after}
+        <Highlighted text={after} ranges={highlights} offset={value.length - after.length} />
       </span>
       {/* hidden editable div instead of input/textarea: password managers (e.g. the iCloud Passwords
           extension) offer AutoFill on any form field, regardless of autoComplete="off" */}

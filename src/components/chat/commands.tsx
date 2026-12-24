@@ -216,9 +216,11 @@ const commands: Record<string, Command> = {
             {c.description}
           </>
         )),
-        <Hint>Drop text files anywhere to attach them, @name mentions one again</Hint>,
+        <Hint>Drop text files anywhere to attach them</Hint>,
         <Hint>Shift+Enter starts a new line</Hint>,
-        <Hint>Tab completes a command, ↑/↓ select an option or a previous input</Hint>,
+        <Hint>
+          Tab completes a command, @ mentions a file, ↑/↓ select an option or a previous input
+        </Hint>,
         <Hint>
           Esc closes the options or stops an answer, ^C also goes back to the terminal if there is
           none
@@ -233,7 +235,7 @@ const commands: Record<string, Command> = {
   },
 }
 
-const getFileInfos = () =>
+export const getFileInfos = () =>
   files.list().map(({ path }) => {
     const bytes = new TextEncoder().encode(files.read(path)).length
     return { path, bytes, size: formatBytes(bytes) }
