@@ -16,7 +16,7 @@ export function DownloadLink({ path, children }: DownloadLinkProps) {
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!isFile(path)) {
       e.preventDefault()
-      return useGlobalStore.getState().chat.print(`no such file: ${path}`)
+      return useGlobalStore.getState().chat.notify(`no such file: ${path}`)
     }
     const content = files.read(path).toWellFormed() // encodeURIComponent throws for half emojis
     e.currentTarget.href = `data:text/plain;charset=utf-8,${encodeURIComponent(content)}`
@@ -36,12 +36,12 @@ export const DownloadAllLink = ({ children }: { children: ReactNode }) => (
 )
 
 async function downloadAll() {
-  const { print } = useGlobalStore.getState().chat
-  if (!files.list().length) return print("no files anymore")
+  const { notify } = useGlobalStore.getState().chat
+  if (!files.list().length) return notify("no files anymore")
   try {
     downloadBlob(await zipFiles(), "files.zip")
   } catch (e) {
-    print(`download failed: ${e instanceof Error ? e.message : String(e)}`)
+    notify(`download failed: ${e instanceof Error ? e.message : String(e)}`)
   }
 }
 

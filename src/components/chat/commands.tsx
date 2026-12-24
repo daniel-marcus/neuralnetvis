@@ -4,11 +4,11 @@ import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { formatBytes } from "@/utils/helpers"
 import { BROWSER_MODELS, canThink, getBrowserModel, getChatOptions } from "@/store/chat"
-import { isToolActive } from "./active-tools"
+import { getActiveTools, isToolActive } from "./active-tools"
 import { DownloadAllLink, DownloadLink } from "./download-link"
 import { selectModel } from "./session"
 import type { ReactNode } from "react"
-import type { Completion } from "../tui"
+import type { SelectOption } from "../tui"
 
 const getChat = () => useGlobalStore.getState().chat
 
@@ -19,9 +19,13 @@ export const Hint = ({ children }: { children: ReactNode }) => (
 interface Command {
   usage: string
   description: string
-  // returns the next input line, if any
+  // returns the next input line, if any. The arg is only empty if there are no options
   run: (arg: string, exit: () => void) => string | void
-  getArgs?: () => string[] // for the tab completion
+  getOptions?: () => SelectOption[] // args to choose from, shown at the prompt
+  onOpen?: () => void // when the options are shown, e.g. to update them
+  getFooter?: () => ReactNode // below the options
+  emptyNotice?: string // without any options
+  staysOpen?: boolean // to pick several options
 }
 
 const SETTINGS = {
@@ -34,121 +38,169 @@ const SETTINGS = {
 const commands: Record<string, Command> = {
   "/model": {
     usage: "/model [name]",
-    description: "list the models, incl. those of a local Ollama server, or switch to one",
-    getArgs: () => [...BROWSER_MODELS.map((m) => m.name), ...getChat().ollamaModels],
-    run: (arg) => void (arg ? switchModel(arg) : printModels()),
+    description: "switch to another model, incl. those of a local Ollama server",
+    getOptions: () => {
+      const { modelName, ollamaModels } = getChat()
+      const models = [
+        ...BROWSER_MODELS.map(({ name, downloadSize }) => ({
+          name,
+          note: `in your browser (${downloadSize})`,
+        })),
+        ...ollamaModels.map(({ name, isRemote }) => ({
+          name,
+          note: isRemote ? "Ollama, in the cloud" : "Ollama",
+        })),
+      ]
+      return models.map(({ name, note }) => ({
+        value: name,
+        isCurrent: name === modelName,
+        description: <Hint>{note}</Hint>,
+      }))
+    },
+    onOpen: () => void fetchOllamaModels().catch(() => {}), // the error is in the footer
+    getFooter: () => getChat().ollamaError,
+    run: (arg) => void switchModel(arg),
   },
   "/system": {
     usage: "/system [prompt | none]",
     description: "edit the system prompt",
     run: (arg) => {
-      const { systemPrompt, update, print } = getChat()
+      const { systemPrompt, update, note, notify } = getChat()
       if (!arg) {
-        if (!systemPrompt) print(<Hint>no system prompt yet, type one:</Hint>)
+        if (!systemPrompt) notify(<Hint>no system prompt yet, type one:</Hint>)
         return `/system ${systemPrompt}`
       }
-      const isNone = arg === "none"
-      update({ systemPrompt: isNone ? "" : arg })
-      print(isNone ? "system prompt removed" : `system prompt: ${arg}`)
+      const newPrompt = arg === "none" ? "" : arg
+      update({ systemPrompt: newPrompt })
+      note("system", `system prompt: ${newPrompt || "none"}`)
     },
   },
   "/tools": {
     usage: "/tools [name]",
-    description: "list the tools, or switch one on or off",
-    getArgs: () => builtInTools.map((t) => t.name),
-    run: (arg) => {
-      const { modelName, toolSwitches, update, print } = getChat()
-      if (arg) {
-        const tool = builtInTools.find((t) => t.name === arg)
-        if (!tool) return print(`no such tool: ${arg}`)
-        const isOn = !isToolActive(tool, modelName, toolSwitches)
-        update({ toolSwitches: { ...toolSwitches, [arg]: isOn } })
-        return print(`${arg} is now ${isOn ? "on" : "off"}`)
-      }
-      const width = Math.max(...builtInTools.map((t) => t.name.length)) + 2
-      print(
-        ...builtInTools.map((tool) => {
-          const { name, description, note } = tool
-          const isOn = isToolActive(tool, modelName, toolSwitches)
-          return (
+    description: "switch the tools on or off",
+    staysOpen: true,
+    getOptions: () => {
+      const { modelName, toolSwitches } = getChat()
+      return builtInTools.map((tool) => {
+        const isOn = isToolActive(tool, modelName, toolSwitches)
+        return {
+          value: tool.name,
+          marker: (
+            <span className={isOn ? "text-marker" : "text-muted"}>{isOn ? "on " : "off"}</span>
+          ),
+          description: (
             <>
-              <span className={isOn ? "text-marker" : "text-muted"}>{isOn ? "on " : "off"}</span>{" "}
-              <span className="text-white">{name.padEnd(width)}</span>
-              {description}
-              {note && <Hint> ({note})</Hint>}
+              {tool.description}
+              {tool.note && <Hint> ({tool.note})</Hint>}
             </>
-          )
-        }),
-      )
+          ),
+        }
+      })
+    },
+    run: (arg) => {
+      const { modelName, toolSwitches, update, note, notify } = getChat()
+      const tool = builtInTools.find((t) => t.name === arg)
+      if (!tool) return notify(`no such tool: ${arg}`)
+      const switches = { ...toolSwitches, [arg]: !isToolActive(tool, modelName, toolSwitches) }
+      update({ toolSwitches: switches })
+      const names = getActiveTools(modelName, switches).map((t) => t.name)
+      note("tools", `tools: ${names.join(", ") || "none"}`)
     },
   },
   "/files": {
     usage: "/files [path]",
-    description: "list the files of the model to download them, or show one",
-    getArgs: () => files.list().map((f) => f.path),
-    run: (arg) => (arg ? printFile(arg) : printFiles()),
+    description: "show or download the files of the model",
+    emptyNotice: "no files yet, the model can write some",
+    getOptions: () => {
+      const infos = getFileInfos()
+      const width = Math.max(...infos.map((f) => f.size.length))
+      return infos.map(({ path, size }) => ({
+        value: path,
+        marker: <Hint>{size.padStart(width)}</Hint>,
+        description: <DownloadLink path={path}>download</DownloadLink>,
+      }))
+    },
+    getFooter: () => {
+      const infos = getFileInfos()
+      if (infos.length < 2) return
+      const total = formatBytes(infos.reduce((sum, f) => sum + f.bytes, 0))
+      return (
+        <>
+          {total} in {infos.length} files · <DownloadAllLink>download all</DownloadAllLink>
+        </>
+      )
+    },
+    run: printFile,
   },
   "/set": {
     usage: "/set [name value]",
-    description: "show or change the generation settings",
-    getArgs: () => Object.keys(SETTINGS),
-    run: (arg) => {
-      const { options, modelName, update, print } = getChat()
-      if (!arg) {
-        const values = {
-          maxTokens: "none",
-          repetitionPenalty: getBrowserModel(modelName) ? 1 : "auto", // Ollama: depends on the model
-          ...getChatOptions({ modelName, options }),
-        }
-        return print(
-          ...Object.entries(SETTINGS).map(([name, { key, hint }]) => (
-            <>
-              <span className="text-white">{name.padEnd(20)}</span>
-              {String(values[key]).padEnd(6)}
-              <Hint>{hint}</Hint>
-            </>
-          )),
-        )
+    description: "change the generation settings",
+    getOptions: () => {
+      const { options, modelName } = getChat()
+      const values = {
+        maxTokens: "none",
+        repetitionPenalty: getBrowserModel(modelName) ? 1 : "auto", // Ollama: depends on the model
+        ...getChatOptions({ modelName, options }),
       }
+      return Object.entries(SETTINGS).map(([name, { key, hint }]) => ({
+        value: name,
+        description: (
+          <>
+            {String(values[key]).padEnd(6)}
+            <Hint>{hint}</Hint>
+          </>
+        ),
+      }))
+    },
+    run: (arg) => {
+      const { options, update, note, notify } = getChat()
       const [name, text] = arg.split(/\s+/)
-      if (!isSetting(name)) return print(`no such setting: ${name}`)
+      if (!isSetting(name)) return notify(`no such setting: ${name}`)
       const { key, min, max } = SETTINGS[name]
       const value = key === "maxTokens" ? Math.round(Number(text)) : Number(text)
       if (!text || !(value >= min && value <= max)) {
-        return print(`${name} has to be a number from ${min} to ${max}`)
+        notify(`${name} has to be a number from ${min} to ${max}`)
+        return `/set ${name} `
       }
       update({ options: { ...options, [key]: value } })
-      print(`${name} is now ${value}`)
+      note(name, `${name}: ${value}`)
     },
   },
   "/thinking": {
     usage: "/thinking [on | off]",
-    description: "show or change whether the model thinks before it answers",
-    getArgs: () => ["on", "off"],
+    description: "change whether the model thinks before it answers",
+    getOptions: () => {
+      const isOn = getChat().options.thinking !== false
+      return [
+        { value: "on", isCurrent: isOn },
+        { value: "off", isCurrent: !isOn },
+      ]
+    },
     run: (arg) => {
-      const { options, modelName, update, print } = getChat()
-      if (arg && arg !== "on" && arg !== "off") return print("thinking has to be on or off")
-      if (arg) update({ options: { ...options, thinking: arg === "on" } })
-      const isOn = arg ? arg === "on" : options.thinking !== false
-      print(`thinking is ${arg ? "now " : ""}${isOn ? "on" : "off"}`)
-      if (!canThink(modelName)) print(<Hint>no effect on {modelName}, it never thinks</Hint>)
-      else if (!getBrowserModel(modelName)) print(<Hint>only for models that can think</Hint>)
+      const { options, modelName, update, note, notify } = getChat()
+      if (arg !== "on" && arg !== "off") return notify("thinking has to be on or off")
+      update({ options: { ...options, thinking: arg === "on" } })
+      note("thinking", `thinking: ${arg}`)
+      if (!canThink(modelName)) notify(<Hint>no effect on {modelName}, it never thinks</Hint>)
+      else if (!getBrowserModel(modelName)) notify(<Hint>only for models that can think</Hint>)
     },
   },
   "/trace": {
     usage: "/trace",
     description: "expand or collapse the traces of all answers",
     run: () => {
-      const { showTraces, update, print } = getChat()
+      const { showTraces, update, notify } = getChat()
       update({ showTraces: !showTraces })
-      print(`traces are now ${showTraces ? "collapsed" : "expanded"}`)
+      notify(`traces are now ${showTraces ? "collapsed" : "expanded"}`)
     },
   },
   "/clear": {
     usage: "/clear",
     description: "start a new conversation, without the files",
     run: () => {
-      getChat().clear()
+      const { isRunning, clear, notify } = getChat()
+      if (isRunning) return notify("wait for the answer or stop it with Esc first")
+      clear()
       files.clear() // the model doesn't know about them anymore
     },
   },
@@ -157,7 +209,7 @@ const commands: Record<string, Command> = {
     description: "show this help",
     run: () => {
       const width = Math.max(...Object.values(commands).map((c) => c.usage.length)) + 4
-      getChat().print(
+      getChat().notify(
         ...Object.values(commands).map((c) => (
           <>
             <span className="text-white">{c.usage.padEnd(width)}</span>
@@ -165,7 +217,11 @@ const commands: Record<string, Command> = {
           </>
         )),
         <Hint>Shift+Enter starts a new line</Hint>,
-        <Hint>Esc stops an answer, ^C also goes back to the terminal if there is none</Hint>,
+        <Hint>Tab completes a command, ↑/↓ select an option or a previous input</Hint>,
+        <Hint>
+          Esc closes the options or stops an answer, ^C also goes back to the terminal if there is
+          none
+        </Hint>,
       )
     },
   },
@@ -176,132 +232,117 @@ const commands: Record<string, Command> = {
   },
 }
 
-// as `ls -lh`: the sizes first
-function printFiles() {
-  const { print } = getChat()
-  const infos = files.list().map(({ path }) => ({ path, bytes: getBytes(files.read(path)) }))
-  if (!infos.length) return print(<Hint>no files yet, the model can write some</Hint>)
-  const total = formatBytes(infos.reduce((sum, f) => sum + f.bytes, 0))
-  const width = Math.max(total.length, ...infos.map((f) => formatBytes(f.bytes).length))
-  const Size = ({ children }: { children: string }) => <Hint>{children.padStart(width)} </Hint>
-  print(
-    ...infos.map(({ path, bytes }) => (
-      <>
-        <Size>{formatBytes(bytes)}</Size> <DownloadLink path={path}>{path}</DownloadLink>
-      </>
-    )),
-  )
-  if (infos.length < 2) return
-  print(
-    "", // empty line
-    <>
-      <Size>{total}</Size> <Hint>{infos.length} files · </Hint>
-      <DownloadAllLink>download all</DownloadAllLink>
-    </>,
-  )
-}
+const getFileInfos = () =>
+  files.list().map(({ path }) => {
+    const bytes = new TextEncoder().encode(files.read(path)).length
+    return { path, bytes, size: formatBytes(bytes) }
+  })
 
-const getBytes = (text: string) => new TextEncoder().encode(text).length
-
+// to the conversation: too long for the prompt area
 function printFile(path: string) {
-  const { print } = getChat()
+  const { print, notify } = getChat()
   try {
+    const content = files.read(path)
     print(
-      files.read(path) || <Hint>the file is empty</Hint>,
-      <DownloadLink path={path}>download</DownloadLink>,
+      "", // empty line
+      <DownloadLink path={path}>{path}</DownloadLink>,
+      content || <Hint>the file is empty</Hint>,
     )
   } catch (e) {
-    print(getErrorMessage(e))
+    notify(getErrorMessage(e))
   }
-}
-
-async function printModels() {
-  const { modelName, print } = getChat()
-  const models = BROWSER_MODELS.map(({ name, downloadSize }) => ({
-    name,
-    note: `in your browser (${downloadSize})`,
-  }))
-  let error: string | undefined
-  try {
-    models.push(...(await fetchOllamaModels()))
-  } catch (e) {
-    error = getErrorMessage(e)
-  }
-  const width = Math.max(...models.map((m) => m.name.length)) + 2
-  print(
-    ...models.map(({ name, note }) => (
-      <>
-        <span className="text-marker">{name === modelName ? "* " : "  "}</span>
-        <span className="text-white">{name.padEnd(width)}</span>
-        <Hint>{note}</Hint>
-      </>
-    )),
-  )
-  if (error) print(<Hint>{error}</Hint>)
 }
 
 async function switchModel(arg: string) {
-  const { print } = getChat()
+  const { note, notify } = getChat()
   let name = getBrowserModel(arg)?.name
   if (!name) {
     try {
       const names = (await fetchOllamaModels()).map((m) => m.name)
       name = names.find((n) => n === arg || n === `${arg}:latest`)
     } catch (e) {
-      return print(getErrorMessage(e))
+      return notify(getErrorMessage(e))
     }
   }
-  if (!name) return print(`no such model: ${arg}`, <Hint>/model lists all models</Hint>)
+  if (!name) return notify(`no such model: ${arg}`, <Hint>/model shows all models</Hint>)
   const { modelName, model, isRunning } = getChat()
-  if (isRunning) return print("wait for the answer before switching the model")
-  if (name === modelName && model.status === "ready") return print(`already using ${name}`)
-  print(`model: ${name}`)
+  if (isRunning) return notify("wait for the answer or stop it with Esc first")
+  if (model.status === "none") return notify("still starting, try again in a moment")
+  if (name === modelName && model.status === "ready") return notify(`already using ${name}`)
+  if (name !== modelName) note("model", `model: ${name}`)
   await selectModel(name)
 }
 
 async function fetchOllamaModels() {
-  const models = await listOllamaModels()
-  getChat().update({ ollamaModels: models.map((m) => m.name) })
-  return models.map(({ name, isRemote }) => ({
-    name,
-    note: isRemote ? "Ollama, in the cloud" : "Ollama",
-  }))
+  const { update } = getChat()
+  try {
+    const ollamaModels = await listOllamaModels()
+    update({ ollamaModels, ollamaError: undefined })
+    return ollamaModels
+  } catch (e) {
+    update({ ollamaModels: [], ollamaError: getErrorMessage(e) })
+    throw e
+  }
 }
 
 const getErrorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const isSetting = (name: string): name is keyof typeof SETTINGS => Object.hasOwn(SETTINGS, name)
 
+const getCommand = (name: string) => (Object.hasOwn(commands, name) ? commands[name] : undefined)
+
+// returns the next input line, if any
 export function runCommand(input: string, exit: () => void) {
   const [name] = input.split(/\s+/)
   const arg = input.slice(name.length).trim()
-  const { print } = getChat()
-  if (name !== "/clear" && name !== "/exit") {
-    print(
-      "",
-      <>
-        <span className="text-marker font-bold">{"> "}</span>
-        <span className="text-white">{input}</span>
-      </>,
-    )
+  const { update, notify } = getChat()
+  const command = getCommand(name)
+  if (!command) {
+    return notify(`unknown command: ${name}`, <Hint>type /help to see available commands</Hint>)
   }
-  if (!Object.hasOwn(commands, name)) {
-    return print(`unknown command: ${name}`, <Hint>type /help to see available commands</Hint>)
-  }
-  return commands[name].run(arg, exit)
+  if (arg || !command.getOptions) return command.run(arg, exit)
+  if (command.getOptions().length) update({ panel: name })
+  else notify(<Hint>{command.emptyNotice}</Hint>)
 }
 
-export function completeCommand(value: string): Completion {
-  const [name, arg, ...rest] = value.split(/\s+/)
-  if (!value.startsWith("/") || rest.length) return { completed: value }
-  const isName = arg === undefined
-  const candidates = isName
-    ? Object.keys(commands)
-    : Object.hasOwn(commands, name)
-      ? (commands[name].getArgs?.() ?? [])
-      : []
-  const prefix = isName ? name : arg
-  const matches = candidates.filter((c) => c.startsWith(prefix))
-  if (matches.length === 1) return { completed: `${isName ? "" : `${name} `}${matches[0]} ` }
-  return { completed: value, options: matches.length ? matches : undefined }
+export interface Menu {
+  command?: string // whose args are the options, otherwise the options are commands
+  options: SelectOption[]
+  defaultIdx: number
+  footer?: ReactNode
+  staysOpen?: boolean
+  onOpen?: () => void
+}
+
+// The options for the current input: of the open panel, filtered by the input, or to complete a command
+export function getMenu(input: string, panel?: string): Menu | undefined {
+  if (panel) return getArgMenu(panel, input.trim())
+  const [, name, arg] = input.match(/^(\/\S*)(?:\s+(\S*))?$/) ?? []
+  if (!name) return
+  if (arg !== undefined) {
+    const menu = getArgMenu(name, arg)
+    return menu?.options.length ? { ...menu, staysOpen: false } : undefined
+  }
+  const options = Object.entries(commands)
+    .filter(([command]) => command.startsWith(name))
+    .map(([value, { usage, description }]) => ({ value, label: usage, description }))
+  return options.length ? { options, defaultIdx: 0 } : undefined
+}
+
+function getArgMenu(name: string, filter: string): Menu | undefined {
+  const command = getCommand(name)
+  if (!command?.getOptions) return
+  const query = filter.toLowerCase()
+  const options = command.getOptions().filter((o) => o.value.toLowerCase().includes(query))
+  const isExact = ({ value }: SelectOption) =>
+    [query, `${query}:latest`].includes(value.toLowerCase())
+  const defaultIdx = options.findIndex(filter ? isExact : (o) => o.isCurrent)
+  return {
+    command: name,
+    options,
+    defaultIdx: Math.max(defaultIdx, 0),
+    footer: command.getFooter?.(),
+    staysOpen: command.staysOpen,
+    onOpen: command.onOpen,
+  }
 }

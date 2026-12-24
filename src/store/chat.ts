@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import type { StateCreator } from "zustand"
+import type { OllamaModel } from "@/agent/backends/ollama"
 import type { Turn } from "@/agent/turn"
 import type { ChatOptions, Message } from "@/agent/types"
 import type { ModelKey } from "@/model/models"
@@ -62,6 +63,7 @@ export const getChatOptions = ({
 export type ChatItem =
   | { id: number; type: "turn"; turn: Turn }
   | { id: number; type: "output"; content: ReactNode } // of commands
+  | { id: number; type: "note"; key: string; content: ReactNode } // a changed setting, see note
 
 type ChatModelState =
   | { status: "none" | "unsupported" | "confirm" | "ready" } // confirm: asks before the download
@@ -79,7 +81,10 @@ interface ChatState {
   history: string[] // previous inputs, oldest first
   modelName: string
   contextLength?: number // of the model, undefined: not known yet
-  ollamaModels: string[] // as last listed, for the tab completion
+  ollamaModels: OllamaModel[] // as last listed
+  ollamaError?: string // of the last listing
+  panel?: string // the command whose options are shown at the prompt
+  notice?: ReactNode[] // lines at the prompt until the next input, not part of the conversation
   model: ChatModelState
   isRunning: boolean
 }
@@ -88,6 +93,8 @@ export interface ChatSlice {
   chat: ChatState & {
     update: (update: Partial<ChatState>) => void
     print: (...contents: ReactNode[]) => void
+    note: (key: string, content: ReactNode) => void // replaces one with the same key since the last turn
+    notify: (...lines: ReactNode[]) => void
     addTurn: (turn: Turn) => ChatItem["id"]
     updateTurn: (id: ChatItem["id"], update: (turn: Turn) => Turn) => void
     addMessage: (message: Message) => void
@@ -124,6 +131,15 @@ export const createChatSlice: StateCreator<ChatSlice> = (set) => {
             ...contents.map((content) => ({ id: itemId++, type: "output" as const, content })),
           ],
         })),
+      note: (key, content) =>
+        update(({ items }) => {
+          const start = items.findLastIndex((item) => item.type !== "note") + 1
+          const kept = items.filter(
+            (item, i) => i < start || item.type !== "note" || item.key !== key,
+          )
+          return { items: [...kept, { id: itemId++, type: "note", key, content }] }
+        }),
+      notify: (...lines) => update(() => ({ notice: lines })),
       addTurn: (turn) => {
         const id = itemId++
         update(({ items }) => ({ items: [...items, { id, type: "turn", turn }] }))

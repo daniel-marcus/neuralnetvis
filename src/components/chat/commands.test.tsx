@@ -2,60 +2,146 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, test } from "vitest"
 import { files } from "@/agent/files"
 import { useGlobalStore } from "@/store"
-import { runCommand } from "./commands"
+import { getMenu, runCommand } from "./commands"
+import type { ReactNode } from "react"
 
-// the printed lines as text
-function run(input: string) {
-  useGlobalStore.getState().chat.update({ items: [] })
-  runCommand(input, () => {})
-  return useGlobalStore
-    .getState()
-    .chat.items.map((item) =>
-      item.type === "output"
-        ? renderToStaticMarkup(<>{item.content}</>).replace(/<[^>]+>/g, "")
-        : undefined,
-    )
-}
+const getChat = () => useGlobalStore.getState().chat
+const { update } = getChat()
+
+const toText = (node: ReactNode) => renderToStaticMarkup(<>{node}</>).replace(/<[^>]+>/g, "")
+
+const run = (input: string) => runCommand(input, () => {})
+const getNotice = () => getChat().notice?.map(toText)
+const getItems = () => getChat().items.map((i) => (i.type === "turn" ? "turn" : toText(i.content)))
+const getValues = (input: string, panel?: string) =>
+  getMenu(input, panel)?.options.map((o) => o.value)
+
+beforeEach(() => {
+  files.clear() // shared by all test files
+  update({ items: [], panel: undefined, notice: undefined, options: {}, toolSwitches: {} })
+  update({ modelName: "LFM3-1.7B", ollamaModels: [], isRunning: false })
+})
+
+describe("getMenu", () => {
+  test("completes the commands", () => {
+    expect(getValues("/t")).toEqual(["/tools", "/thinking", "/trace"])
+    expect(getValues("/nope")).toBeUndefined()
+    expect(getValues("hello /t")).toBeUndefined()
+  })
+
+  test("completes the args, but not after them", () => {
+    expect(getValues("/thinking ")).toEqual(["on", "off"])
+    expect(getValues("/set temp")).toEqual(["temperature"])
+    expect(getValues("/set temperature ")).toBeUndefined()
+    expect(getValues("/system abc")).toBeUndefined()
+  })
+
+  test("filters the options of a panel, also without any matches", () => {
+    expect(getValues("LFM3", "/model")).toEqual(["LFM3-1.7B"])
+    expect(getValues("nope", "/model")).toEqual([])
+  })
+
+  test("preselects the current option or an exact match", () => {
+    expect(getMenu("", "/model")?.defaultIdx).toBe(1)
+    const ollamaModels = ["qwen3.5:4b", "qwen3:latest"].map((name) => ({ name, isRemote: false }))
+    update({ ollamaModels })
+    const menu = getMenu("/model qwen3")!
+    expect(menu.options[menu.defaultIdx].value).toBe("qwen3:latest")
+  })
+})
+
+describe("runCommand", () => {
+  test("opens the panel without touching the conversation", () => {
+    run("/model")
+    expect(getChat().panel).toBe("/model")
+    expect(getItems()).toEqual([])
+  })
+
+  test("shows errors as a notice", () => {
+    run("/nope")
+    expect(getNotice()?.[0]).toBe("unknown command: /nope")
+    expect(getItems()).toEqual([])
+  })
+
+  test("/clear waits for the answer", () => {
+    getChat().print("abc")
+    update({ isRunning: true })
+    run("/clear")
+    expect(getItems()).toEqual(["abc"])
+    update({ isRunning: false })
+    run("/clear")
+    expect(getItems()).toEqual([])
+  })
+})
 
 describe("/files", () => {
-  beforeEach(() => files.clear()) // shared by all test files
-
   test("lists the files with their sizes and the total", () => {
     files.write("a.txt", "ä") // 2 bytes
     files.write("data/b.csv", "x".repeat(1234))
-    expect(run("/files").slice(-4)).toEqual([
-      "   2 B  a.txt",
-      "1.2 KB  data/b.csv",
-      "",
-      "1.2 KB  2 files · download all",
+    const menu = getMenu("", "/files")!
+    expect(menu.options.map((o) => [toText(o.marker), o.value])).toEqual([
+      ["   2 B", "a.txt"],
+      ["1.2 KB", "data/b.csv"],
     ])
+    expect(toText(menu.footer)).toBe("1.2 KB in 2 files · download all")
   })
 
-  test("has no summary for a single file", () => {
+  test("has no summary for a single file and no panel without files", () => {
+    run("/files")
+    expect(getChat().panel).toBeUndefined()
+    expect(getNotice()).toEqual(["no files yet, the model can write some"])
     files.write("a.txt", "")
-    expect(run("/files").at(-1)).toBe("0 B  a.txt")
+    expect(getMenu("", "/files")?.footer).toBeUndefined()
+  })
+
+  test("prints a file to the conversation", () => {
+    files.write("a.txt", "abc")
+    run("/files a.txt")
+    expect(getItems()).toEqual(["", "a.txt", "abc"])
+  })
+})
+
+describe("/tools", () => {
+  test("leaves a single note for several changes", () => {
+    const names = getValues("", "/tools")!
+    for (const name of names) run(`/tools ${name}`)
+    expect(getItems()).toEqual(["tools: none"])
+    run("/thinking off")
+    run(`/tools ${names[0]}`)
+    expect(getItems()).toEqual(["thinking: off", `tools: ${names[0]}`])
+  })
+})
+
+describe("/set", () => {
+  test("asks for the value and changes it", () => {
+    expect(run("/set temperature")).toBe("/set temperature ")
+    expect(getNotice()).toEqual(["temperature has to be a number from 0 to 2"])
+    expect(run("/set temperature 0.5")).toBeUndefined()
+    expect(getChat().options).toEqual({ temperature: 0.5 })
+    expect(getItems()).toEqual(["temperature: 0.5"])
   })
 })
 
 describe("/thinking", () => {
-  const { update } = useGlobalStore.getState().chat
-  beforeEach(() => update({ options: { temperature: 1 }, modelName: "LFM3-1.7B" }))
+  const getCurrent = () => getMenu("", "/thinking")?.options.find((o) => o.isCurrent)?.value
 
-  test("shows and changes the setting, keeps the others", () => {
-    expect(run("/thinking").at(-1)).toBe("thinking is on")
-    expect(run("/thinking off").at(-1)).toBe("thinking is now off")
-    expect(useGlobalStore.getState().chat.options).toEqual({ temperature: 1, thinking: false })
-    expect(run("/thinking").at(-1)).toBe("thinking is off")
-    expect(run("/thinking on").at(-1)).toBe("thinking is now on")
+  test("changes the setting, keeps the others", () => {
+    update({ options: { temperature: 1 } })
+    expect(getCurrent()).toBe("on")
+    run("/thinking off")
+    expect(getCurrent()).toBe("off")
+    expect(getChat().options).toEqual({ temperature: 1, thinking: false })
   })
 
   test("rejects other values", () => {
-    expect(run("/thinking maybe").at(-1)).toBe("thinking has to be on or off")
-    expect(useGlobalStore.getState().chat.options).toEqual({ temperature: 1 })
+    run("/thinking maybe")
+    expect(getNotice()).toEqual(["thinking has to be on or off"])
+    expect(getChat().options).toEqual({})
   })
 
   test("tells that it has no effect on LFM2.5", () => {
     update({ modelName: "LFM2.5-350M" })
-    expect(run("/thinking off").at(-1)).toBe("no effect on LFM2.5-350M, it never thinks")
+    run("/thinking off")
+    expect(getNotice()).toEqual(["no effect on LFM2.5-350M, it never thinks"])
   })
 })

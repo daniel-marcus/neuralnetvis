@@ -1,34 +1,48 @@
-import { useEffect, useRef, useState } from "react"
-import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from "react"
+import { useEffect, useImperativeHandle, useRef, useState } from "react"
+import type { ClipboardEvent, KeyboardEvent, ReactNode, Ref, RefObject } from "react"
 
 export interface Completion {
   completed: string // the new line
   options?: string[] // several matches: shown to the user
 }
 
+export interface PromptHandle {
+  setInput: (value: string) => void
+}
+
 interface PromptInputProps {
+  ref?: Ref<PromptHandle>
   inputRef: RefObject<HTMLDivElement | null>
   label: ReactNode // before the input
   ariaLabel: string
   history: string[] // previous inputs, oldest first
   isMultiline?: boolean // Shift+Enter starts a new line, pasted ones are kept
   isBusy?: boolean // Enter does nothing and ^C keeps the line: typing ahead
+  isAllowedWhenBusy?: (value: string) => boolean // Enter submits these anyway
+  activeDescendant?: string // id of the selected option, if the keys control a list
+  onChange?: (value: string, isTyped: boolean) => void // isTyped: not set by a key or the history
+  getKeyAction?: (key: string) => (() => void) | undefined // takes precedence over the own ones
   onSubmit: (value: string) => string | void // returns the next line, e.g. to edit it (default: empty)
   onInterrupt: (value: string) => void // ^C
   onClear?: () => void // ^L
-  onActivity: () => void // typing and handled keys, e.g. to scroll to the prompt
+  onActivity?: () => void // typing and handled keys, e.g. to scroll to the prompt
   complete?: (value: string) => Completion // Tab
   onOptions?: (value: string, options: string[]) => void
 }
 
 // text with a block cursor, history and shell shortcuts
 export function PromptInput({
+  ref,
   inputRef,
   label,
   ariaLabel,
   history,
   isMultiline,
   isBusy,
+  isAllowedWhenBusy,
+  activeDescendant,
+  onChange,
+  getKeyAction: getOuterKeyAction,
   onSubmit,
   onInterrupt,
   onClear,
@@ -40,6 +54,7 @@ export function PromptInput({
   const [caret, setCaret] = useState(0)
   const [isFocused, setIsFocused] = useState(true)
   const histIdx = useRef<number | null>(null) // position while browsing the history
+  const cursorRef = useRef<HTMLSpanElement>(null)
   const draft = useRef("") // typed line before browsing the history
 
   // the editable element is uncontrolled: read from / write to the DOM directly
@@ -52,12 +67,14 @@ export function PromptInput({
       : text.replace(/\r?\n/g, " ") // e.g. pasted multi-line text
     if (!isMultiline && newValue !== text) return setInput(newValue)
     setValue(newValue)
+    onChange?.(newValue, true)
     setCaret(getSelectionOffsets(el)?.caret ?? newValue.length)
   }
 
   const setInput = (newValue: string, newCaret = newValue.length) => {
     setValue(newValue)
     setCaret(newCaret)
+    onChange?.(newValue, false)
     const el = inputRef.current
     if (!el) return
     // browsers don't render a line break at the very end: without a second one, the caret can't be
@@ -87,7 +104,19 @@ export function PromptInput({
     setInput("")
   }
 
-  useEffect(onActivity, [value, onActivity])
+  useImperativeHandle(ref, () => ({
+    setInput: (newValue) => {
+      histIdx.current = null
+      setInput(newValue)
+    },
+  }))
+
+  useEffect(() => onActivity?.(), [value, onActivity])
+
+  // the container may limit the height of several lines
+  useEffect(() => {
+    if (isMultiline) cursorRef.current?.scrollIntoView({ block: "nearest" })
+  }, [isMultiline, value, caret])
 
   useEffect(() => {
     const el = inputRef.current
@@ -121,16 +150,19 @@ export function PromptInput({
     const action = getKeyAction(e)
     if (!action) return
     e.preventDefault()
-    onActivity()
+    onActivity?.()
     action()
   }
 
   const getKeyAction = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return // e.g. confirming an IME candidate
+    const hasModifier = e.ctrlKey || e.metaKey || e.altKey
+    const outerAction = hasModifier ? undefined : getOuterKeyAction?.(e.key)
+    if (outerAction) return outerAction
     if (e.key === "Enter") {
       if (isMultiline && e.shiftKey) return () => insertText("\n")
       return () => {
-        if (isBusy) return
+        if (isBusy && !isAllowedWhenBusy?.(value)) return
         reset()
         const nextLine = onSubmit(value)
         if (nextLine) setInput(nextLine)
@@ -171,7 +203,7 @@ export function PromptInput({
       {label}
       <span className="text-white">
         {before}
-        <span className="relative">
+        <span ref={cursorRef} className="relative">
           {atCaret}
           <span
             key={`${value}-${caret}`} // keep the cursor solid while typing
@@ -194,6 +226,7 @@ export function PromptInput({
         role="textbox"
         aria-label={ariaLabel}
         aria-multiline={isMultiline}
+        aria-activedescendant={activeDescendant}
         className="absolute inset-0 opacity-0 text-base whitespace-pre overflow-hidden caret-transparent cursor-text outline-none"
         onInput={() => {
           histIdx.current = null
