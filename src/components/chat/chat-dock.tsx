@@ -32,7 +32,7 @@ interface ChatDockProps {
 
 // Prompt and status line, with the options of the commands and all messages that are not part of the conversation
 export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
-  const { history, isRunning, model, panel, notice, update, addHistory } = useGlobalStore(
+  const { history, isRunning, model, panel, notice, question, update, addHistory } = useGlobalStore(
     (s) => s.chat,
   )
   const promptRef = useRef<PromptHandle>(null)
@@ -44,9 +44,12 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
 
   const mentionMenu = isSuggesting && !panel ? getMentionMenu(input, caret) : undefined
   const menu = mentionMenu ?? (panel || isSuggesting ? getMenu(input, panel) : undefined)
-  const options = menu?.options ?? []
+  const openQuestion = menu ? undefined : question // a menu covers it
+  const options: SelectOption[] =
+    menu?.options ?? openQuestion?.options.map((value) => ({ value })) ?? []
   const foundIdx = options.findIndex((o) => o.value === selected)
-  const selectedIdx = foundIdx >= 0 ? foundIdx : (menu?.defaultIdx ?? 0)
+  const isTypedAnswer = !!openQuestion && !!input.trim() // instead of an option
+  const selectedIdx = isTypedAnswer ? -1 : foundIdx >= 0 ? foundIdx : (menu?.defaultIdx ?? 0)
 
   const command = menu?.command
   const onOpen = menu?.onOpen
@@ -91,6 +94,12 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
 
   const pick = ({ value }: SelectOption) => {
     if (mentionMenu) return insertMention(value)
+    if (openQuestion) {
+      setSelected(undefined)
+      update({ notice: undefined })
+      onSubmitted()
+      return openQuestion.answer(value)
+    }
     const line = command ? `${command} ${value}` : value
     setSelected(value)
     update({ notice: undefined })
@@ -106,12 +115,13 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
   const complete = ({ value }: SelectOption) => {
     if (mentionMenu) return insertMention(value)
     if (panel) return // the input is only the filter
+    if (openQuestion) return promptRef.current?.setInput(value) // to edit it
     promptRef.current?.setInput(command ? `${command} ${value} ` : `${value} `)
     setIsSuggesting(true)
   }
 
   const getKeyAction = (key: string) => {
-    if (!menu) return
+    if ((!menu && !openQuestion) || isTypedAnswer) return
     const option = options[selectedIdx]
     const move = (step: number) => () =>
       setSelected(options.at((selectedIdx + step) % options.length)?.value)
@@ -180,6 +190,28 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
               ))}
             </div>
           )}
+          {openQuestion && (
+            <div className="pt-[0.5lh]">
+              <div className="text-white whitespace-pre-wrap wrap-break-word max-h-[20cqh] overflow-y-auto">
+                {openQuestion.text}
+              </div>
+              <SelectList
+                id={MENU_ID}
+                ariaLabel={openQuestion.text}
+                options={options}
+                selectedIdx={selectedIdx}
+                isWrapping
+                onSelect={(option) => setSelected(option.value)}
+                onPick={pick}
+              />
+              <Hint>
+                {isTypedAnswer
+                  ? "Enter sends your answer"
+                  : "↑/↓ select · Enter picks · or type another answer"}{" "}
+                · Esc stops
+              </Hint>
+            </div>
+          )}
           <ModelStatus />
         </>
       )}
@@ -191,9 +223,9 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
           ariaLabel="Chat message"
           history={history}
           isMultiline
-          isBusy={isRunning || model.status === "loading" || model.status === "none"}
+          isBusy={(isRunning && !question) || model.status === "loading" || model.status === "none"}
           isAllowedWhenBusy={(value) => value.trim().startsWith("/")}
-          activeDescendant={options.length ? getOptionId(MENU_ID, selectedIdx) : undefined}
+          activeDescendant={options[selectedIdx] ? getOptionId(MENU_ID, selectedIdx) : undefined}
           onChange={onChange}
           onCaretChange={setCaret}
           highlights={isMessage ? findMentions(input, files) : undefined}
@@ -227,11 +259,13 @@ async function addFiles(dropped: File[]) {
 
 // returns the next input line, if any
 function submit(value: string, exit: () => void): string | void {
-  const { model, notify, addHistory } = getChat()
+  const { model, question, notify, addHistory } = getChat()
   const input = value.trim()
   if (input) addHistory(input)
   if (input.startsWith("/")) return runCommand(input, exit)
-  if (model.status === "ready") {
+  if (question) {
+    if (input) question.answer(input)
+  } else if (model.status === "ready") {
     if (input) void sendMessage(input)
   } else if (model.status === "confirm" || model.status === "error") {
     if (["", "y", "yes"].includes(input.toLowerCase())) void loadModel()

@@ -76,11 +76,11 @@ describe("attachFiles", () => {
     const end = " to read it, it starts with:]\na,b\n1,2\n1,2\n1,2\n1,2..."
     const attach = (tools: string[]) => attachFiles("@dir/large.csv", files, tools)
     expect(await attach(TOOLS)).toBe(`${start}read_file or run_python${end}`)
-    expect(await attach(["run_python", "calculate"])).toBe(`${start}run_python${end}`)
+    expect(await attach(["run_python", "get_current_time"])).toBe(`${start}run_python${end}`)
   })
 
   it("adds more of them without such tools", async () => {
-    const message = await attachFiles("@dir/large.csv", files, ["calculate"])
+    const message = await attachFiles("@dir/large.csv", files, ["get_current_time"])
     expect(message).toContain("Only the first 2000 are shown")
     expect(message.length).toBeGreaterThan(2000)
     expect(message.length).toBeLessThan(2200)

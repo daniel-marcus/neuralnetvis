@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import type { StateCreator } from "zustand"
 import type { OllamaModel } from "@/agent/backends/ollama"
+import type { Question } from "@/agent/questions"
 import type { Turn } from "@/agent/turn"
 import type { ChatOptions, Message } from "@/agent/types"
 import type { ModelKey } from "@/model/models"
@@ -85,6 +86,7 @@ interface ChatState {
   ollamaError?: string // of the last listing
   panel?: string // the command whose options are shown at the prompt
   notice?: ReactNode[] // lines at the prompt until the next input, not part of the conversation
+  question?: Question & { answer: (text: string) => void } // of the model, waits for the user
   folderName?: string // of the mounted folder, see FileStore.mount
   model: ChatModelState
   isRunning: boolean

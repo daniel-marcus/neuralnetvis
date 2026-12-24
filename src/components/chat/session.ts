@@ -8,6 +8,7 @@ import { TfjsTokenModel } from "@/agent/backends/tfjs"
 import { attachFiles, findMentions } from "@/agent/attachments"
 import { files } from "@/agent/files"
 import { runAgent } from "@/agent/loop"
+import { onQuestion } from "@/agent/questions"
 import { createTurn, reduceTurn } from "@/agent/turn"
 import { loadPretrained } from "@/model/load-pretrained"
 import { fetchTokenizer, isModelCached } from "@/model/model-cache"
@@ -21,12 +22,15 @@ import {
   type BrowserModelKey,
 } from "@/store/chat"
 import { getActiveTools } from "./active-tools"
+import { showQuestion } from "./question"
 import type { ChatFormat } from "@/agent/backends/chat-format"
 import type { ChatBackend, Message } from "@/agent/types"
 
 // The model of the chat, loaded while /chat is open, and its generations. The conversation is in the store
 
 const STORAGE_KEY = "chat-model"
+
+onQuestion(showQuestion)
 
 interface Session {
   loading?: AbortController

@@ -75,7 +75,10 @@ const ACTIVITIES: Record<Phase, string> = {
 export function getActivity({ steps }: Turn) {
   const last = steps.at(-1)
   const toolRun = last?.toolRuns.find((r) => r.result === undefined)
-  if (toolRun) return `Running ${toolRun.call.name}`
+  if (toolRun) {
+    const { name } = toolRun.call
+    return name === "ask_user" ? "Waiting for your answer" : `Running ${name}`
+  }
   if (!last?.phase || last.result) return "Waiting for the first token"
   return ACTIVITIES[last.phase]
 }

@@ -76,6 +76,7 @@ describe("getActivity", () => {
       [{ type: "toolCall", call }, "Running write_file"],
       [{ type: "toolResult", call, message, isError: false, ms: 1 }, "Waiting for the first token"],
       [{ type: "toolCallStart" }, "Writing tool call"],
+      [{ type: "toolCall", call: { name: "ask_user", args: {} } }, "Waiting for your answer"],
     ]
     let turn = createTurn("Hi")
     expect(getActivity(turn)).toBe("Waiting for the first token")

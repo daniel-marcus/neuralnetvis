@@ -55,8 +55,9 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 - Or with [LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B), a larger model that thinks before it answers, also in your browser (`/model LFM3-1.7B`, up to about 2.2 GB of GPU memory, downloads 991 MB once: [4-bit weights](https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit) and tokenizer)
 - Or with any model of a local [Ollama](https://ollama.com) server: `/model` shows all models to pick one, `/model <name>` switches directly
 - Type `/` to see all commands. Their options are shown above the prompt: select with ↑/↓, pick with Enter, type to filter, close with Esc
-- The model can call tools: a calculator, the current time, the weather, Wikipedia, Python and files (`/tools`)
-- The weather comes from [Open-Meteo](https://open-meteo.com) and facts from [Wikipedia](https://en.wikipedia.org): the city or the search query of a call is sent to them. `/tools <name>` switches a tool off
+- The model can call tools: the current time, Wikipedia, Python and files (`/tools`)
+- It can also ask you a question while it works (`ask_user`): pick one of the suggested answers above the prompt or type your own. Off by default for LFM2.5-350M
+- Facts come from [Wikipedia](https://en.wikipedia.org): the search query of a call is sent to it. `/tools <name>` switches a tool off
 - Python runs in a sandbox in your browser, without access to the network or your files (except for a folder that you mount): [Monty](https://github.com/pydantic/monty), an interpreter for a subset of Python (downloads 9 MB with the first call)
 - The files are a scratchpad for the model, shared with Python: it can write, read, list and search text files. `/files` lists them with download links (one by one or all as a zip), `/files <path>` shows one. Files that are mentioned in an answer are download links, too. They are only kept in memory and gone after a reload or `/clear`. The file tools are off by default for LFM2.5-350M because of its small context, `/tools <name>` switches them on
 - Drop text files anywhere on the screen to add them to these files and mention them in your message (`@data.csv`). Type `@` to mention any of the files, existing ones are highlighted. The model gets small files completely, from larger ones only the first lines and a hint how to read the rest with its tools
