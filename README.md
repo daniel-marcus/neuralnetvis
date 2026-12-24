@@ -77,6 +77,7 @@ pnpm install
 pnpm dev    # http://localhost:3000
 pnpm test
 pnpm test:webgpu    # 4-bit weights, in your installed Chrome (after tfjs updates or changes in src/model/packed)
+pnpm eval    # agent evals with a local Ollama model (default: lfm3), see pnpm eval --help
 ```
 
 ## Folder Structure

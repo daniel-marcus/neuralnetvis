@@ -29,6 +29,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:webgpu": "node scripts/webgpu-checks/run.mts",
+    "eval": "node scripts/agent-evals/run.mts",
     "setup-puppeteer": "pnpm dlx puppeteer browsers install",
     "screenshot": "node --import @swc-node/register/esm-register scripts/screenshot.ts",
     "convert-keras": "node scripts/convert-keras.mts",
