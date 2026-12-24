@@ -39,7 +39,9 @@ export const searchFiles: BuiltInTool = {
     const paths = getPaths(path)
     const pattern = new RegExp(RegExp.escape(text), "i")
 
-    const lines: string[] = paths.filter((p) => pattern.test(p)).slice(0, MAX_MATCHES_PER_FILE)
+    const matchingPaths = paths.filter((p) => pattern.test(p))
+    const lines = matchingPaths.slice(0, MAX_MATCHES_PER_FILE)
+    const morePaths = matchingPaths.length - lines.length
     let unreadable = 0
     let isCut = false
     for await (const batch of readBatches(paths, signal)) {
@@ -54,6 +56,7 @@ export const searchFiles: BuiltInTool = {
 
     const notes = [
       !lines.length && "no matches",
+      morePaths > 0 && `${morePaths} more matching paths, use list_files with a pattern`,
       isCut && "there are more matches, use a longer query or a path",
       unreadable && `${unreadable} files could not be searched (binary, too large or not readable)`,
     ].filter(Boolean)

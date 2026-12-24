@@ -66,4 +66,11 @@ describe("search_files", () => {
     expect(first).toBe("(no matches)")
     expect(second).toContain("1 files could not be searched")
   })
+
+  it("tells if there are more matching paths", async () => {
+    for (let i = 0; i < 7; i++) files.write(`${i}.test.ts`, "")
+    const lines = await search(".test.ts")
+    expect(lines).toHaveLength(6)
+    expect(lines.at(-1)).toBe("(2 more matching paths, use list_files with a pattern)")
+  })
 })

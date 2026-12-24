@@ -1,3 +1,4 @@
+import ignore from "ignore"
 import { createDiff } from "../diff"
 import { files, normalizePath } from "../files"
 import { ToolOutput } from "../tool-output"
@@ -17,19 +18,25 @@ export const listFiles: BuiltInTool = {
     type: "object",
     properties: {
       path: { type: "string", description: "Only this directory, e.g. src (default: all)" },
+      pattern: {
+        type: "string",
+        description: "Only matching files, also in subdirectories, e.g. *.test.ts (default: all)",
+      },
     },
   },
-  run: ({ path }) => {
+  run: ({ path, pattern }) => {
     const prefix = getDirectoryPrefix(path)
     if (prefix && files.has(prefix)) throw new Error(`not a directory: ${path}, use read_file`)
     const paths = files.paths().filter((p) => p.startsWith(prefix))
     if (prefix && !paths.length) throw new Error(`no such directory: ${path}`)
+    const patternText = String(pattern ?? "").trim()
+    if (patternText) return listMatches(paths, prefix, patternText)
     if (paths.length <= MAX_ENTRIES) return { files: paths }
     // only one level, the model can go on with a directory
     const entries = groupByDirectory(paths, prefix)
     const note =
       entries.length > MAX_ENTRIES
-        ? `only the first ${MAX_ENTRIES} of ${entries.length} entries, use search_files to find others`
+        ? `only the first ${MAX_ENTRIES} of ${entries.length} entries, use a pattern to find others, e.g. *.ts`
         : "list a directory to see its files"
     return { files: entries.slice(0, MAX_ENTRIES), note }
   },
@@ -126,6 +133,20 @@ export const editFile: BuiltInTool = {
 export function getDirectoryPrefix(path: unknown) {
   const text = String(path ?? "").trim()
   return /^[./]*$/.test(text) ? "" : `${normalizePath(text)}/`
+}
+
+// not grouped by directory, that would hide the matches
+function listMatches(paths: string[], prefix: string, pattern: string) {
+  // the syntax of .gitignore: without a slash, it matches at any depth
+  if (/[{}]|^!/.test(pattern)) {
+    throw new Error(`invalid pattern: ${pattern}, {a,b} and ! are not supported, use one per call`)
+  }
+  const matcher = ignore().add(pattern.replace(/^\.\//, "/"))
+  const matches = paths.filter((path) => matcher.ignores(path.slice(prefix.length)))
+  if (!matches.length) return { files: [], note: "no matching files" }
+  if (matches.length <= MAX_ENTRIES) return { files: matches }
+  const note = `only the first ${MAX_ENTRIES} of ${matches.length} files, use a path or a longer pattern`
+  return { files: matches.slice(0, MAX_ENTRIES), note }
 }
 
 // directories first, with their number of files: src/ (12 files)

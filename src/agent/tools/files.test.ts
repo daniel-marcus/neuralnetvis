@@ -104,4 +104,29 @@ describe("file tools", () => {
     expect(() => listFiles.run({ path: "sr" })).toThrow("no such directory: sr")
     expect(() => listFiles.run({ path: "a.txt" })).toThrow("not a directory: a.txt")
   })
+
+  it("list files that match a pattern", () => {
+    const paths = ["a.test.ts", "a.ts", "lib/src/c.ts", "src/b.test.ts", "src/lib/c.ts"]
+    for (const path of paths) files.write(path, "")
+    const list = (pattern: string, path?: string) => listFiles.run({ pattern, path })
+    expect(list("*.test.ts")).toEqual({ files: ["a.test.ts", "src/b.test.ts"] })
+    expect(list("src/**/*.ts")).toEqual({ files: ["src/b.test.ts", "src/lib/c.ts"] })
+    expect(list("./*.ts")).toEqual({ files: ["a.test.ts", "a.ts"] })
+    expect(list("lib/*.ts", "src")).toEqual({ files: ["src/lib/c.ts"] }) // relative to the path
+    expect(list(" ")).toEqual({ files: paths })
+    expect(list("*.css")).toEqual({ files: [], note: "no matching files" })
+    expect(() => list("*.{ts,tsx}")).toThrow("invalid pattern: *.{ts,tsx}")
+    expect(() => list("!*.ts")).toThrow("invalid pattern: !*.ts")
+  })
+
+  it("cut long lists of matches", () => {
+    for (let i = 0; i < 100; i++) files.write(`src/${i}.ts`, "")
+    files.write("a.txt", "")
+    const { files: matches, note } = listFiles.run({ pattern: "*.ts" }) as {
+      files: string[]
+      note: string
+    }
+    expect(matches).toHaveLength(60)
+    expect(note).toContain("only the first 60 of 100 files")
+  })
 })
