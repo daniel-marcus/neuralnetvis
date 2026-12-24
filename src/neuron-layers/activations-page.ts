@@ -29,7 +29,7 @@ export class ActivationsPage {
       get: () => this.values ?? (this.hasGpuBuffer() ? EMPTY : new Float32Array(size)),
       set: () => {},
     })
-    this.storageNode = storage(this.attribute, "float", size).setName(nodeName)
+    this.storageNode = storage(this.attribute, "float").setName(nodeName)
   }
 
   getValues() {

@@ -9,3 +9,5 @@ allowBuilds:
   puppeteer: false
   sharp: false
   unrs-resolver: false
+minimumReleaseAgeExclude:
+  - figlet@1.13.2
