@@ -17,6 +17,11 @@ describe("getActiveTools", () => {
     expect(names.filter((n) => FILE_TOOLS.includes(n))).toEqual([])
   })
 
+  it("has experimental tools only if they are switched on", () => {
+    expect(getNames("qwen3:8b")).not.toContain("bash")
+    expect(getNames("qwen3:8b", { bash: true })).toContain("bash")
+  })
+
   it("prefers the switches of the user, for all models", () => {
     const switches = { write_file: true, run_python: false }
     for (const name of ["qwen3:8b", LFM2, LFM3]) {

@@ -105,6 +105,8 @@ describe("/tools", () => {
   test("leaves a single note for several changes", () => {
     const names = getValues("", "/tools")!
     for (const name of names) run(`/tools ${name}`)
+    expect(getItems()).toEqual(["tools: bash"]) // the only one that was off
+    run("/tools bash")
     expect(getItems()).toEqual(["tools: none"])
     run("/thinking off")
     run(`/tools ${names[0]}`)

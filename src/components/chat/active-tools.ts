@@ -8,7 +8,7 @@ type ToolSwitches = Record<string, boolean>
 
 // as switched by the user, otherwise the default for the model
 export const isToolActive = (tool: BuiltInTool, modelName: string, switches: ToolSwitches) =>
-  switches[tool.name] ?? (!tool.needsLargeContext || hasLargeContext(modelName))
+  switches[tool.name] ?? (!tool.isOptIn && (!tool.needsLargeContext || hasLargeContext(modelName)))
 
 const hasLargeContext = (modelName: string) =>
   (getBrowserModel(modelName)?.contextLength ?? Infinity) >= LARGE_CONTEXT

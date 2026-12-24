@@ -1,5 +1,5 @@
 /** Undefined if it isn't UTF-8 text */
-export function decodeText(buffer: ArrayBuffer) {
+export function decodeText(buffer: ArrayBuffer | Uint8Array) {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer)
     // only \n, as the model writes it: edit_file needs exact matches

@@ -1,9 +1,11 @@
 allowBuilds:
+  "@mongodb-js/zstd": false
   "@swc/core": false
   "@tensorflow/tfjs-node": true
   core-js: false
   esbuild: false
   lefthook: false
+  node-liblzma: false
   puppeteer: false
   sharp: false
   unrs-resolver: false
