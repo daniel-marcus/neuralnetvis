@@ -4,6 +4,7 @@ import { skipIdentityTransposes } from "@/model/skip-identity-transposes"
 import { registerPackedKernels } from "@/model/packed/packed"
 import { runChecks, measureSpeed } from "./checks"
 import { runSceneChecks } from "./scene-checks"
+import { isConfigArg, measureChat } from "./chat-speed"
 import { measureMatVec, sweepMatVec } from "./matvec-speed"
 
 // page for checks.ts: buttons, or window.webgpuChecks.run() (run.mts)
@@ -17,6 +18,7 @@ const log = (line: string) => {
 async function init() {
   await tf.setBackend("webgpu")
   // as tf-backend.ts (not imported: it depends on the app's store)
+  tf.env().set("WEBGPU_CPU_FORWARD", false)
   skipIdentityTransposes("webgpu")
   registerPackedKernels()
   log(`backend: ${tf.getBackend()}`)
@@ -39,6 +41,10 @@ async function run(parts = ["checks", "scene", "speed"]) {
   if (parts.includes("matvec-sweep")) {
     log("[speed: variants of the 4-bit matrix-vector program, LFM3-1.7B]")
     await sweepMatVec(log)
+  }
+  if (parts.includes("chat")) {
+    log("[speed: answers of LFM3-1.7B in the chat]")
+    await measureChat(log, parts.filter(isConfigArg))
   }
   const results = []
   if (parts.includes("checks")) results.push(await runChecks(log))

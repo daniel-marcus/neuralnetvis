@@ -15,12 +15,17 @@ interface ChecksWindow {
 }
 
 async function main() {
-  const server = await createServer({ root, configFile: path.join(root, "vite.config.mts") })
+  const server = await createServer({
+    root,
+    configFile: path.join(root, "vite.config.mts"),
+    server: { hmr: false, watch: null }, // edits during a run would reload the page
+  })
   await server.listen()
   const url = server.resolvedUrls?.local[0] ?? "http://localhost:5199/"
   const browser = await puppeteer.launch({
     channel: "chrome", // the installed Chrome: WebGPU with the real GPU
     headless: true,
+    protocolTimeout: 0, // no limit: the first download of a model can take minutes
     args: ["--enable-gpu", "--enable-unsafe-webgpu"],
   })
   try {
@@ -28,7 +33,8 @@ async function main() {
     page.on("console", (msg) => console.log(msg.text()))
     page.on("pageerror", (e) => console.error(e))
     await page.goto(url)
-    const parts = process.argv.slice(2) // "checks", "scene", "speed" (incl. matvec) and/or "matvec", default: all
+    const parts = process.argv.slice(2) // "checks", "scene", "speed" (incl. matvec), "matvec" and/or
+    // "matvec-sweep", "chat" (downloads LFM3-1.7B once, see chat-speed.ts), default: the first three
     const { failed } = await page.evaluate(
       (p) => (window as unknown as ChecksWindow).webgpuChecks.run(p.length ? p : undefined),
       parts,

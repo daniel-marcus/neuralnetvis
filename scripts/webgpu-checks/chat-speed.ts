@@ -1,0 +1,101 @@
+import { BrowserBackend } from "@/agent/backends/browser"
+import { loadCodec } from "@/agent/backends/codec"
+import { lfm3Format } from "@/agent/backends/lfm3-template"
+import { TfjsTokenModel } from "@/agent/backends/tfjs"
+import { loadPretrained } from "@/model/load-pretrained"
+import { fetchTokenizer } from "@/model/model-cache"
+import { getModelDef } from "@/model/models"
+import { MATVEC_CONFIG, type MatVecConfig } from "@/model/packed/programs"
+import type { Log } from "./checks"
+
+// tokens per second of LFM3-1.7B with the real weights and the backend of the chat (without its UI):
+// pnpm test:webgpu chat (the current MATVEC_CONFIG)
+// pnpm test:webgpu chat 8/1/128 8/4/128 (compares configs: threadsPerRow/rowsPerThread/threads)
+
+const HUGGING_FACE = "https://huggingface.co/"
+const PROMPT = "Explain in detail how a transformer language model generates text."
+const NUM_TOKENS = 256
+const NUM_ROUNDS = 6
+
+export const isConfigArg = (arg: string) => /^\d+\/\d+\/\d+$/.test(arg)
+
+const formatConfig = (c: MatVecConfig) => `${c.threadsPerRow}/${c.rowsPerThread}/${c.threads}`
+
+function parseConfig(arg: string): MatVecConfig {
+  const [threadsPerRow, rowsPerThread, threads] = arg.split("/").map(Number)
+  return { threadsPerRow, rowsPerThread, threads }
+}
+
+// from .models instead of Hugging Face (see model-files.mts), and no second copy in the Cache Storage
+function useLocalModelFiles() {
+  const originalFetch = window.fetch
+  window.fetch = (input, init) => {
+    const isExternal = typeof input === "string" && input.startsWith(HUGGING_FACE)
+    return originalFetch(isExternal ? input.replace(HUGGING_FACE, "/huggingface/") : input, init)
+  }
+  Object.defineProperty(window, "caches", { value: undefined, configurable: true })
+  return () => {
+    window.fetch = originalFetch
+    Reflect.deleteProperty(window, "caches") // the getter of the prototype again
+  }
+}
+
+async function loadModel() {
+  const restore = useLocalModelFiles()
+  try {
+    const modelDef = getModelDef("lfm3-1.7b")!
+    const codec = await loadCodec(fetchTokenizer(modelDef))
+    const model = new TfjsTokenModel(await loadPretrained(modelDef))
+    const options = { name: "LFM3-1.7B", format: lfm3Format, contextLength: 16384 }
+    return { model, backend: new BrowserBackend(model, codec, options) }
+  } finally {
+    restore()
+  }
+}
+
+const median = (values: number[]) => {
+  const sorted = values.toSorted((a, b) => a - b)
+  const half = sorted.length / 2
+  return (sorted[Math.ceil(half) - 1] + sorted[Math.floor(half)]) / 2
+}
+
+export async function measureChat(log: Log, configArgs: string[]) {
+  const current = { ...MATVEC_CONFIG }
+  const configs = configArgs.length ? configArgs.map(parseConfig) : [current]
+  const { model, backend } = await loadModel()
+
+  const answer = async (config: MatVecConfig, maxTokens: number) => {
+    Object.assign(MATVEC_CONFIG, config)
+    const messages = [{ role: "user" as const, content: PROMPT }]
+    const options = { temperature: 0, repetitionPenalty: 1.1, maxTokens }
+    for await (const chunk of backend.chat({ messages, options }))
+      if (chunk.type === "done") return chunk.result
+    throw new Error("no answer")
+  }
+
+  try {
+    for (const config of configs) await answer(config, 32) // warmup: pipelines
+    const speeds = configs.map((): number[] => [])
+    const outputs = new Set<string>()
+    const order = [...configs.keys()]
+    for (let round = 0; round < NUM_ROUNDS; round++) {
+      // alternating order: the GPU gets slower when it's warm
+      for (const i of round % 2 ? order.toReversed() : order) {
+        const { stats, raw } = await answer(configs[i], NUM_TOKENS)
+        speeds[i].push(stats.tokensPerSec!)
+        outputs.add(raw!.output)
+      }
+    }
+    for (const [i, config] of configs.entries()) {
+      const speed = median(speeds[i])
+      log(
+        `  ${formatConfig(config)}: ${speed.toFixed(1)} tokens/s (${(1000 / speed).toFixed(1)} ms per token), ` +
+          `runs: ${speeds[i].map((s) => s.toFixed(1)).join(", ")}`,
+      )
+    }
+    if (outputs.size > 1) log(`  WARNING: ${outputs.size} different answers (temperature 0)`)
+  } finally {
+    Object.assign(MATVEC_CONFIG, current)
+    model.dispose()
+  }
+}
