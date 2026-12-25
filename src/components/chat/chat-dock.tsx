@@ -297,7 +297,7 @@ function ModelStatus() {
     return (
       <div>
         {modelName} needs WebGPU, which is not available in this browser.{" "}
-        <Hint>/model also shows the models of a local Ollama server</Hint>
+        <Hint>/model can also look for the models of a local Ollama server</Hint>
       </div>
     )
   }

@@ -19,7 +19,8 @@ const getValues = (input: string, panel?: string) =>
 beforeEach(() => {
   files.clear() // shared by all test files
   update({ items: [], panel: undefined, notice: undefined, options: {}, toolSwitches: {} })
-  update({ modelName: "LFM3-1.7B", ollamaModels: [], isRunning: false })
+  update({ modelName: "LFM3-1.7B", isRunning: false })
+  update({ isOllamaEnabled: false, ollamaModels: [], ollamaStatus: undefined })
 })
 
 describe("getMenu", () => {
@@ -71,6 +72,58 @@ describe("runCommand", () => {
     update({ isRunning: false })
     run("/clear")
     expect(getItems()).toEqual([])
+  })
+})
+
+describe("/model", () => {
+  const mockFetch = (implementation: () => Promise<Response>) => {
+    const fetchMock = vi.fn(implementation)
+    vi.stubGlobal("fetch", fetchMock)
+    return fetchMock
+  }
+  const listModels = async () =>
+    Response.json({ models: [{ name: "qwen3:4b", capabilities: ["completion"] }] })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  test("only looks for Ollama models after the user has picked it", async () => {
+    const fetchMock = mockFetch(listModels)
+    run("/model")
+    getMenu("", "/model")?.onOpen?.()
+    getMenu("/model ")?.onOpen?.()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(getValues("", "/model")?.at(-1)).toBe("ollama")
+
+    update({ panel: undefined }) // as when an option is picked
+    run("/model ollama")
+    expect(getChat().panel).toBe("/model")
+    expect(getMenu("", "/model")?.footer).toContain("looking for")
+    await vi.waitFor(() => expect(getValues("", "/model")?.at(-1)).toBe("qwen3:4b"))
+    expect(getValues("", "/model")).not.toContain("ollama")
+    expect(getMenu("", "/model")?.footer).toBeUndefined()
+
+    getMenu("", "/model")?.onOpen?.()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  test("can be tried again if Ollama can't be reached", async () => {
+    mockFetch(() => Promise.reject(new TypeError("Failed to fetch")))
+    run("/model ollama")
+    await vi.waitFor(() =>
+      expect(getMenu("", "/model")?.footer).toContain("can't connect to Ollama"),
+    )
+    expect(getChat().isOllamaEnabled).toBe(false)
+    expect(getValues("", "/model")).toContain("ollama")
+  })
+
+  test("asks Ollama for an unknown name only if it has a tag", async () => {
+    const fetchMock = mockFetch(listModels)
+    run("/model lfm4")
+    expect(getNotice()?.[0]).toBe("no such model: lfm4")
+    expect(fetchMock).not.toHaveBeenCalled()
+    run("/model nope:1b")
+    await vi.waitFor(() => expect(getNotice()?.[0]).toBe("no such model: nope:1b"))
+    expect(fetchMock).toHaveBeenCalledOnce()
   })
 })
 

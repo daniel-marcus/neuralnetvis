@@ -82,8 +82,9 @@ interface ChatState {
   history: string[] // previous inputs, oldest first
   modelName: string
   contextLength?: number // of the model, undefined: not known yet
+  isOllamaEnabled: boolean // the user wants to use it: may ask for network access without further notice
   ollamaModels: OllamaModel[] // as last listed
-  ollamaError?: string // of the last listing
+  ollamaStatus?: string // of the last listing, if there is something to tell, e.g. an error
   panel?: string // the command whose options are shown at the prompt
   notice?: ReactNode[] // lines at the prompt until the next input, not part of the conversation
   question?: Question & { answer: (text: string) => void } // of the model, waits for the user
@@ -123,6 +124,7 @@ export const createChatSlice: StateCreator<ChatSlice> = (set) => {
       history: [],
       modelName: DEFAULT_MODEL.name,
       contextLength: DEFAULT_MODEL.contextLength,
+      isOllamaEnabled: false,
       ollamaModels: [],
       model: { status: "none" },
       isRunning: false,

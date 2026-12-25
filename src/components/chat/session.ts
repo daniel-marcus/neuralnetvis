@@ -29,6 +29,7 @@ import type { ChatBackend, Message } from "@/agent/types"
 // The model of the chat, loaded while /chat is open, and its generations. The conversation is in the store
 
 const STORAGE_KEY = "chat-model"
+const OLLAMA_STORAGE_KEY = "chat-ollama"
 
 onQuestion(showQuestion)
 
@@ -56,6 +57,7 @@ export async function openSession() {
   const modelName = readSelectedModel()
   const browserModel = getBrowserModel(modelName)
   update({ modelName, contextLength: browserModel?.contextLength })
+  if (!browserModel || readStorage(OLLAMA_STORAGE_KEY)) enableOllama()
   if (!browserModel) return loadModel()
   if (tf.getBackend() !== "webgpu") return update({ model: { status: "unsupported" } })
   const isCached = await isModelCached(getModelDef(browserModel.key)!)
@@ -68,11 +70,7 @@ export async function openSession() {
 export async function selectModel(name: string) {
   if (!session) return // the chat was closed in the meantime
   closeSession()
-  try {
-    localStorage.setItem(STORAGE_KEY, name)
-  } catch {
-    // storage is blocked or full: only until the page is reloaded
-  }
+  writeStorage(STORAGE_KEY, name)
   selectedModel = name
   await openSession()
 }
@@ -80,12 +78,32 @@ export async function selectModel(name: string) {
 let selectedModel: string | undefined
 
 function readSelectedModel() {
+  selectedModel ??= readStorage(STORAGE_KEY)
+  return selectedModel ?? DEFAULT_MODEL.name
+}
+
+// from now on, its models are listed without asking, also in the next sessions
+export function enableOllama() {
+  const { isOllamaEnabled, update } = getChat()
+  if (isOllamaEnabled) return
+  update({ isOllamaEnabled: true })
+  writeStorage(OLLAMA_STORAGE_KEY, "on")
+}
+
+function readStorage(key: string) {
   try {
-    selectedModel ??= localStorage.getItem(STORAGE_KEY) ?? undefined
+    return localStorage.getItem(key) ?? undefined
   } catch {
     // storage is blocked
   }
-  return selectedModel ?? DEFAULT_MODEL.name
+}
+
+function writeStorage(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // storage is blocked or full: only until the page is reloaded
+  }
 }
 
 export async function loadModel() {

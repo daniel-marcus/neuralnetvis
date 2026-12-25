@@ -7,7 +7,7 @@ import { formatBytes } from "@/utils/helpers"
 import { BROWSER_MODELS, canThink, getBrowserModel, getChatOptions } from "@/store/chat"
 import { getActiveTools, isToolActive } from "./active-tools"
 import { DownloadAllLink, DownloadLink } from "./download-link"
-import { selectModel } from "./session"
+import { enableOllama, selectModel } from "./session"
 import type { ReactNode } from "react"
 import type { SelectOption } from "../tui"
 
@@ -31,6 +31,8 @@ interface Command {
 
 const BUSY_NOTICE = "wait for the answer or stop it with Esc first"
 
+const LOOK_FOR_OLLAMA = "ollama" // option of /model
+
 const SETTINGS = {
   temperature: { key: "temperature", min: 0, max: 2, hint: "0: always the most likely token" },
   top_p: { key: "topP", min: 0.01, max: 1, hint: "only used with a temperature > 0" },
@@ -41,9 +43,9 @@ const SETTINGS = {
 const commands: Record<string, Command> = {
   "/model": {
     usage: "/model [name]",
-    description: "switch to another model, incl. those of a local Ollama server",
+    description: "switch to another model, also of a local Ollama server",
     getOptions: () => {
-      const { modelName, ollamaModels } = getChat()
+      const { modelName, isOllamaEnabled, ollamaModels } = getChat()
       const models = [
         ...BROWSER_MODELS.map(({ name, downloadSize }) => ({
           name,
@@ -54,15 +56,30 @@ const commands: Record<string, Command> = {
           note: isRemote ? "Ollama, in the cloud" : "Ollama",
         })),
       ]
-      return models.map(({ name, note }) => ({
+      const options: SelectOption[] = models.map(({ name, note }) => ({
         value: name,
         isCurrent: name === modelName,
         description: <Hint>{note}</Hint>,
       }))
+      if (!isOllamaEnabled) {
+        options.push({
+          value: LOOK_FOR_OLLAMA,
+          label: "Look for Ollama models",
+          description: <Hint>on this computer, your browser may ask for network access</Hint>,
+        })
+      }
+      return options
     },
-    onOpen: () => void fetchOllamaModels().catch(() => {}), // the error is in the footer
-    getFooter: () => getChat().ollamaError,
-    run: (arg) => void switchModel(arg),
+    // not before the user wants it: the browser may ask for network access
+    onOpen: () => {
+      if (getChat().isOllamaEnabled) lookForOllama()
+    },
+    getFooter: () => getChat().ollamaStatus,
+    run: (arg) => {
+      if (arg !== LOOK_FOR_OLLAMA) return void switchModel(arg)
+      getChat().update({ panel: "/model", ollamaStatus: "looking for Ollama models..." })
+      lookForOllama()
+    },
   },
   "/system": {
     usage: "/system [prompt | none]",
@@ -312,9 +329,10 @@ function unmountFolder() {
 }
 
 async function switchModel(arg: string) {
-  const { note, notify } = getChat()
+  const { note, notify, isOllamaEnabled } = getChat()
   let name = getBrowserModel(arg)?.name
-  if (!name) {
+  // a tag can only mean Ollama, anything else may be a typo
+  if (!name && (isOllamaEnabled || arg.includes(":"))) {
     try {
       const names = (await fetchOllamaModels()).map((m) => m.name)
       name = names.find((n) => n === arg || n === `${arg}:latest`)
@@ -331,14 +349,19 @@ async function switchModel(arg: string) {
   await selectModel(name)
 }
 
+// the error is in the footer
+const lookForOllama = () => void fetchOllamaModels().catch(() => {})
+
 async function fetchOllamaModels() {
   const { update } = getChat()
   try {
     const ollamaModels = await listOllamaModels()
-    update({ ollamaModels, ollamaError: undefined })
+    const ollamaStatus = ollamaModels.length ? undefined : "Ollama has no chat models yet"
+    update({ ollamaModels, ollamaStatus })
+    enableOllama()
     return ollamaModels
   } catch (e) {
-    update({ ollamaModels: [], ollamaError: getErrorMessage(e) })
+    update({ ollamaModels: [], ollamaStatus: getErrorMessage(e) })
     throw e
   }
 }
