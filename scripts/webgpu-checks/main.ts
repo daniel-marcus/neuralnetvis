@@ -19,6 +19,7 @@ async function init() {
   await tf.setBackend("webgpu")
   // as tf-backend.ts (not imported: it depends on the app's store)
   tf.env().set("WEBGPU_CPU_FORWARD", false)
+  tf.env().set("WEBGPU_DEFERRED_SUBMIT_BATCH_SIZE", 60)
   skipIdentityTransposes("webgpu")
   registerPackedKernels()
   log(`backend: ${tf.getBackend()}`)

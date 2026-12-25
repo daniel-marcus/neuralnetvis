@@ -13,6 +13,10 @@ setWasmPaths("/wasm/")
 // down the forward pass (TinyStories autocomplete: 13.5 → 22 tokens/s)
 tf.env().set("WEBGPU_CPU_FORWARD", false)
 
+// WebGPU: submit the commands after 60 programs (default: 15), fewer submits per token. Not much higher: the GPU
+// would wait for the first ones
+tf.env().set("WEBGPU_DEFERRED_SUBMIT_BATCH_SIZE", 60)
+
 for (const backend of getAvailableBackends()) skipIdentityTransposes(backend)
 registerPackedKernels() // 4-bit weights (WebGPU)
 
