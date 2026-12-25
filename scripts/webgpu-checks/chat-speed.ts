@@ -46,7 +46,7 @@ async function loadModel() {
     const modelDef = getModelDef("lfm3-1.7b")!
     const codec = await loadCodec(fetchTokenizer(modelDef))
     const model = new TfjsTokenModel(await loadPretrained(modelDef))
-    const options = { name: "LFM3-1.7B", format: lfm3Format, contextLength: 16384 }
+    const options = { name: "LFM3-1.7B", format: lfm3Format, contextLength: 32768 }
     return { model, backend: new BrowserBackend(model, codec, options) }
   } finally {
     restore()

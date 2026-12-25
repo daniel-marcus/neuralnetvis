@@ -32,8 +32,8 @@ export const BROWSER_MODELS: BrowserModel[] = [
     key: "lfm3-1.7b",
     name: "LFM3-1.7B",
     downloadSize: "991 MB",
-    gpuMemory: "2.2 GB", // with a full context (KV cache of the prompt and the answer: ~0.8 GB)
-    contextLength: 16384,
+    gpuMemory: "3.3 GB", // with a full context (KV cache of the prompt and the answer: ~1.6 GB)
+    contextLength: 32768,
     // recommended in generation_config.json (also top_k 50, hardly matters at this temperature). Thinks first
     options: { temperature: 0.1, topP: 1, repetitionPenalty: 1.1, maxTokens: 2048 },
     canThink: true,

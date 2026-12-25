@@ -52,7 +52,7 @@ Custom pretrained models from Python Tensorflow can be imported in the _my model
 [/terminal](https://neuralnetvis.app/terminal) is a minimal shell to explore the projects (`help` lists the commands). From there, `chat` opens [/chat](https://neuralnetvis.app/chat), a playground for a small LLM agent:
 
 - Chat with LFM2.5-350M, which runs locally in your browser (requires WebGPU and about 0.8 GB of GPU memory, downloads 222 MB of 4-bit weights once)
-- Or with [LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B), a larger model that thinks before it answers, also in your browser (`/model LFM3-1.7B`, up to about 2.2 GB of GPU memory, downloads 991 MB once: [4-bit weights](https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit) and tokenizer)
+- Or with [LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B), a larger model that thinks before it answers, also in your browser (`/model LFM3-1.7B`, up to about 3.3 GB of GPU memory, downloads 991 MB once: [4-bit weights](https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit) and tokenizer)
 - Or with any model of a local [Ollama](https://ollama.com) server: `/model` shows all models to pick one, `/model <name>` switches directly. Pick "Look for Ollama models" there first, your browser may ask for access to the local network. This is remembered once it worked
 - Type `/` to see all commands. Their options are shown above the prompt: select with ↑/↓, pick with Enter, type to filter, close with Esc
 - The model can call tools: the current time, Wikipedia, Python and files (`/tools`)

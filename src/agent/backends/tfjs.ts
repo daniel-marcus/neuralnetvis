@@ -10,6 +10,16 @@ import type { ChatOptions } from "../types"
 
 // long prompts in chunks: less memory, and the page can render in between
 const PREFILL_CHUNK = 128
+// The attention scores [heads, chunk, positions] have to fit into a buffer: WebGPU guarantees only 128 MiB, which are
+// 128 x 16384 with the 16 heads of LFM3
+const MAX_CHUNK_SCORES = PREFILL_CHUNK * 16384
+
+// end of the next chunk after the first numCached tokens
+export function getChunkEnd(numCached: number, numTokens: number) {
+  let size = PREFILL_CHUNK
+  while (size > 1 && size * (numCached + size) > MAX_CHUNK_SCORES) size /= 2
+  return Math.min(numCached + size, numTokens)
+}
 
 export interface GenerateOptions extends ChatOptions {
   signal?: AbortSignal
@@ -77,7 +87,7 @@ export class TfjsTokenModel implements TokenModel {
   private async predict(tokens: number[], signal?: AbortSignal) {
     let end = this.countCached(tokens)
     for (;;) {
-      end = Math.min(end + PREFILL_CHUNK, tokens.length)
+      end = getChunkEnd(end, tokens.length)
       const output = this.decoder.update(tokens.slice(0, end), [this.output])?.[0]
       if (!output) throw new Error("Model is disposed")
       try {
