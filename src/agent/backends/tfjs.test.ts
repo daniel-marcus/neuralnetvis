@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import * as tf from "@tensorflow/tfjs"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
-import { pickToken, TfjsTokenModel } from "./tfjs"
+import { getChunkEnd, pickToken, TfjsTokenModel } from "./tfjs"
 
 const vocabSize = 11
 const config = { headDim: 4, numQueryHeads: 2, numKeyValueHeads: 1 }
@@ -75,6 +75,27 @@ describe("TfjsTokenModel", () => {
     expect(await run(next, false)).toEqual(continued)
   })
 
+  it("continues a long text from a kept prompt without leaks (split KV cache)", async () => {
+    const tokenModel = new TfjsTokenModel(model)
+    const long = Array.from({ length: 1100 }, (_, i) => (i * i + 1) % vocabSize)
+    const run = async (prompt: number[], maxTokens: number) => {
+      const tokens: number[] = []
+      for await (const token of tokenModel.generate(prompt, { maxTokens, keepPrompt: true }))
+        tokens.push(token)
+      return tokens
+    }
+    const { numTensors } = tf.memory()
+    const answer = await run(long, 3)
+    const next = [...long, (answer[0] + 1) % vocabSize, 4, 5]
+    expect(tokenModel.countCached(next)).toBe(long.length)
+    const continued = await run(next, 3)
+    tokenModel.reset()
+    expect(await run(next, 3)).toEqual(continued)
+    tokenModel.reset()
+    // the RoPE table stays: as many tensors as before, but larger
+    expect(tf.memory().numTensors - numTensors).toBeLessThanOrEqual(2)
+  })
+
   it("stops when aborted, during the prompt and the answer", async () => {
     const tokenModel = new TfjsTokenModel(model)
     const controller = new AbortController()
@@ -90,6 +111,22 @@ describe("TfjsTokenModel", () => {
     prefill.abort()
     expect((await next).done).toBe(true)
     expect(tokenModel.countCached(text)).toBeLessThan(length) // after the first chunk
+  })
+})
+
+describe("getChunkEnd", () => {
+  it("takes smaller chunks for long texts: the scores of 16 heads fit into 128 MiB", () => {
+    const numTokens = 32768
+    const sizes = new Set<number>()
+    for (let start = 0; start < numTokens;) {
+      const end = getChunkEnd(start, numTokens)
+      expect(end).toBeGreaterThan(start)
+      expect(16 * (end - start) * end * 4).toBeLessThanOrEqual(128 * 2 ** 20)
+      sizes.add(end - start)
+      start = end
+    }
+    expect([...sizes]).toEqual([128, 64])
+    expect(getChunkEnd(100, 130)).toBe(130)
   })
 })
 

@@ -50,20 +50,31 @@ const createState = (): TextState => ({
 
 const copy = (t: tf.Tensor) => tf.keep(t.clone()) // shares the data
 
+const mapCache = (
+  { key, value, settled, numPositions }: CachedKeysValues,
+  f: (t: tf.Tensor) => tf.Tensor,
+): CachedKeysValues => ({
+  key: f(key),
+  value: f(value),
+  settled: settled && { key: f(settled.key), value: f(settled.value) },
+  numPositions,
+})
+
+const disposeCache = ({ key, value, settled }: CachedKeysValues) =>
+  tf.dispose([key, value, ...(settled ? [settled.key, settled.value] : [])])
+
 function copyState({ tokens, rows, cache, convInputs }: TextState): TextState {
   return {
     tokens: [...tokens],
     rows: new Map([...rows].map(([key, t]) => [key, copy(t)])),
-    cache: new Map(
-      [...cache].map(([key, c]) => [key, { ...c, key: copy(c.key), value: copy(c.value) }]),
-    ),
+    cache: new Map([...cache].map(([key, c]) => [key, mapCache(c, copy)])),
     convInputs: new Map([...convInputs].map(([key, t]) => [key, copy(t)])),
   }
 }
 
 function disposeState({ rows, cache, convInputs }: TextState) {
   tf.dispose([...rows.values(), ...convInputs.values()])
-  for (const { key, value } of cache.values()) tf.dispose([key, value])
+  for (const c of cache.values()) disposeCache(c)
 }
 
 const isPrefix = (start: number[], tokens: number[]) =>
@@ -223,9 +234,9 @@ export class IncrementalActivations {
   private attend(layer: CachedAttentionLayer, x: tf.Tensor) {
     const { cache } = this.state
     const prev = cache.get(layer)
-    const { output, key, value, numPositions } = layer.attendWithCache(x, prev)
-    cache.set(layer, { key: tf.keep(key), value: tf.keep(value), numPositions })
-    if (prev) tf.dispose([prev.key, prev.value])
+    const { output, ...next } = layer.attendWithCache(x, prev)
+    cache.set(layer, mapCache(next, tf.keep))
+    if (prev) disposeCache(prev)
     return output
   }
 

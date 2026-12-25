@@ -264,7 +264,14 @@ export function getProjections(layer: tf.layers.Layer) {
 
 // keys and values of all positions so far [B, N, S, H], with a sliding window only of the last ones: numPositions is
 // the number of all positions (default: S)
-export type CachedKeysValues = { key: tf.Tensor; value: tf.Tensor; numPositions?: number }
+export interface CachedKeysValues {
+  key: tf.Tensor
+  value: tf.Tensor
+  numPositions?: number
+  // long texts: the keys and values before those, so that a new token doesn't copy all of them (see
+  // RotaryGroupQueryAttention)
+  settled?: { key: tf.Tensor; value: tf.Tensor }
+}
 
 // [T, S] added to the scores: 0 for the keys up to each query (offset + i), -1e9 for later ones and, with a sliding
 // window, for those before the last slidingWindow keys (incl. the query's own). offset: number of cached keys,

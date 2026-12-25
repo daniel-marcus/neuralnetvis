@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest"
 import * as tf from "@tensorflow/tfjs"
 import type { CachedKeysValues } from "./multi-head-attention"
-import { RotaryGroupQueryAttention } from "./rotary-group-query-attention"
+import { MAX_RECENT, RotaryGroupQueryAttention } from "./rotary-group-query-attention"
 
 const [seqLen, dim, headDim, numQueryHeads, numKeyValueHeads] = [6, 8, 4, 4, 2]
 const [ropeMaxWavelength, epsilon] = [100, 1e-5]
@@ -164,6 +164,39 @@ describe("RotaryGroupQueryAttention", () => {
       }
       expect(maxDiff(tf.concat(outputs, 1), full), `sizes ${sizes}`).toBeLessThan(1e-4)
     }
+  })
+
+  it("should split the cache of long texts, with the same outputs", () => {
+    const { layer } = createAttention(true, { useHeadGate: true })
+    const sizes = [MAX_RECENT - 1, 1, 1, 1, 7, 1, ...Array(MAX_RECENT).fill(1), 1]
+    const n = MAX_RECENT
+    // number of settled positions: only for single tokens, moved there when MAX_RECENT are reached
+    const numSettled = new Map([
+      [0, 0],
+      [1, 0],
+      [2, n],
+      [3, n],
+      [4, 0],
+      [5, n + 9],
+      [6, n + 9],
+    ])
+    numSettled.set(sizes.length - 2, 2 * n + 9).set(sizes.length - 1, 2 * n + 9)
+    const long = tf.randomNormal([1, sizes.reduce((a, b) => a + b), dim])
+    const full = layer.attendWithCache(long).output // without a cache
+    let cached: CachedKeysValues | undefined
+    const outputs: tf.Tensor[] = []
+    let start = 0
+    for (const [i, size] of sizes.entries()) {
+      const result = layer.attendWithCache(long.slice([0, start], [-1, size]), cached)
+      start += size
+      outputs.push(result.output)
+      cached = result
+      const settled = result.settled?.key.shape[2] ?? 0
+      if (numSettled.has(i)) expect(settled, `step ${i}`).toBe(numSettled.get(i))
+      expect(settled + result.key.shape[2]!).toBe(start)
+      expect(result.numPositions).toBe(start)
+    }
+    expect(maxDiff(tf.concat(outputs, 1), full)).toBeLessThan(1e-4)
   })
 
   it("should keep the options in the config", () => {

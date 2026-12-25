@@ -39,6 +39,10 @@ export interface RotaryGroupQueryAttentionArgs extends LayerArgs {
   kernelInitializer?: string | tf.serialization.ConfigDict
 }
 
+// KV cache of long texts: tensors can't grow, each new token copies the keys and values it is appended to. Only the
+// last ones (up to this number), then they are moved to the settled ones, which are copied only for that
+export const MAX_RECENT = 512
+
 type Input = tf.Tensor | tf.SymbolicTensor
 const toList = <T>(x: T | T[]) => (Array.isArray(x) ? x : [x])
 const toHeadsFirst = (t: tf.Tensor) => t.transpose([0, 2, 1, 3]) // [B, T, N, H] <-> [B, N, T, H]
@@ -133,11 +137,12 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
    * Self-attention of new positions x [B, T, D] to the cached positions and themselves (KV cache, see
    * IncrementalActivations). Returns the output [B, T, D] and the keys and values of all positions
    * [B, numKeyValueHeads, S, H] (after qk-norm and RoPE), with a sliding window only those that the next position
-   * still sees.
+   * still sees. Without a window, those of long texts are split: settled and recent ones (key, value).
    */
   attendWithCache(x: tf.Tensor, cached?: CachedKeysValues) {
-    const { output, key, value, numPositions } = this.attend(x, cached)
-    const numNeeded = this.slidingWindow ? this.slidingWindow - 1 : Infinity
+    const { output, key, value, numPositions, settled } = this.attend(x, cached)
+    if (!this.slidingWindow) return { output, key, value, numPositions, settled }
+    const numNeeded = this.slidingWindow - 1
     const numUnused = Math.max(key.shape[2]! - numNeeded, 0)
     const cut = (t: tf.Tensor) => (numUnused ? t.slice([0, 0, numUnused], [-1, -1, -1]) : t)
     return { output, key: cut(key), value: cut(value), numPositions }
@@ -146,7 +151,9 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
   private attend(x: tf.Tensor, cached?: CachedKeysValues) {
     const [batch, numQueries, dim] = x.shape as [number, number, number]
     const [h, nq, nkv] = [this.headDim, this.numQueryHeads, this.numKeyValueHeads]
-    const numCached = cached?.key.shape[2] ?? 0
+    const { settled, recent } = this.splitCache(cached, numQueries)
+    const numSettled = settled?.key.shape[2] ?? 0
+    const numCached = numSettled + (recent?.key.shape[2] ?? 0)
     const offset = cached?.numPositions ?? numCached // position of the first query
     const flat = x.reshape([-1, dim])
     const project = (kernel: tf.LayerVariable, heads: number) =>
@@ -162,8 +169,8 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
     ;[q, k] = [applyRope(q, cos, sin, offset), applyRope(k, cos, sin, offset)]
 
     const [newKey, newValue] = [toHeadsFirst(k), toHeadsFirst(v)] // [B, nkv, T, H]
-    const key = cached ? tf.concat([cached.key, newKey], 2) : newKey // [B, nkv, S, H]
-    const value = cached ? tf.concat([cached.value, newValue], 2) : newValue
+    const key = recent ? tf.concat([recent.key, newKey], 2) : newKey // [B, nkv, S - numSettled, H]
+    const value = recent ? tf.concat([recent.value, newValue], 2) : newValue
     // the query heads of a group share a key/value head (consecutive heads, as Keras' ops.repeat): the group's
     // queries in one matMul with its keys, no copies of the keys and values
     const groupSize = nq / nkv
@@ -174,12 +181,21 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
       h,
     ])
     const numKeys = numCached + numQueries
-    let scores = tf.matMul(groupedQ, key, false, true).reshape([batch, nq, numQueries, numKeys])
+    const recentScores = tf.matMul(groupedQ, key, false, true)
+    let scores = (
+      settled
+        ? tf.concat([tf.matMul(groupedQ, settled.key, false, true), recentScores], 3)
+        : recentScores
+    ).reshape([batch, nq, numQueries, numKeys])
     // a single query sees all keys: the cache holds at most slidingWindow - 1, see attendWithCache
     if (this.useCausalMask && numQueries > 1)
       scores = scores.add(causalAdder(numQueries, numCached, this.slidingWindow))
     const weights = tf.softmax(scores).reshape([batch, nkv, groupSize * numQueries, numKeys])
-    let attended = tf.matMul(weights, value).reshape([batch, nq, numQueries, h]) // [B, nq, T, H]
+    const weigh = (values: tf.Tensor, start: number) =>
+      tf.matMul(weights.slice([0, 0, 0, start], [-1, -1, -1, values.shape[2]!]), values)
+    let attended = (
+      settled ? weigh(settled.value, 0).add(weigh(value, numSettled)) : tf.matMul(weights, value)
+    ).reshape([batch, nq, numQueries, h]) // [B, nq, T, H]
     if (this.gate) {
       const gate = flat.matMul(this.gate.read()).sigmoid().reshape([batch, numQueries, nq, 1])
       attended = attended.mul(toHeadsFirst(gate))
@@ -188,7 +204,25 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
       .reshape([-1, nq * h])
       .matMul(this.kernels.output.read().reshape([nq * h, dim]))
       .reshape([batch, numQueries, dim])
-    return { output, key, value, numPositions: offset + numQueries }
+    return { output, key, value, numPositions: offset + numQueries, settled }
+  }
+
+  // Moves the recent keys and values to the settled ones if there are too many. Several new positions (part of a
+  // prompt): all in one, their scores are larger than the keys and values. Always new settled tensors (clones share
+  // the data): the caller disposes those of the previous cache
+  private splitCache(cached: CachedKeysValues | undefined, numQueries: number) {
+    if (!cached) return {}
+    const { key, value, settled } = cached
+    const joined = () =>
+      settled
+        ? { key: tf.concat([settled.key, key], 2), value: tf.concat([settled.value, value], 2) }
+        : { key: key.clone(), value: value.clone() }
+    if (this.slidingWindow || numQueries > 1) return { recent: joined() }
+    if (key.shape[2]! >= MAX_RECENT) return { settled: joined() }
+    return {
+      settled: settled && { key: settled.key.clone(), value: settled.value.clone() },
+      recent: { key, value },
+    }
   }
 
   // cos and sin of the rotation angles for the positions 0 .. (at least) numPositions - 1 [positions, headDim]:
