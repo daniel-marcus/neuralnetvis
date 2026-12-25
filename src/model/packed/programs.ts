@@ -2,6 +2,7 @@ import type * as tf from "@tensorflow/tfjs"
 import type { WebGPUBackend, WebGPUProgram } from "@tensorflow/tfjs-backend-webgpu"
 import { webgpu_util } from "@tensorflow/tfjs-backend-webgpu"
 import { GROUP_SIZE, WEIGHTS_PER_WORD } from "./format"
+import { hasShaderF16 } from "./shader-f16"
 
 // WebGPU programs for packed 4-bit weights (storage: see format.ts), run with the public runWebGPUProgram of the
 // tfjs backend. The code uses tfjs' shader prelude: localIndex, workgroupId, numWorkgroups, uniforms, result,
@@ -238,6 +239,98 @@ class MatMulProgram implements WebGPUProgram {
   }
 }
 
+export const MATMUL_CONFIG = { useF16: true } // if the GPU has it, false: for benchmarks
+
+const F16_TOKENS = 32 // tile
+const F16_ROWS = 64
+const COLS = 32 // per step
+const BLOCKS = COLS / 4 // of 4 columns
+
+const four = (f: (i: number) => string) => [0, 1, 2, 3].map(f)
+
+// As MatMulProgram, but the tiles in workgroup memory have 16-bit floats: its bandwidth is the limit, not the
+// arithmetic (M4: 1.6 -> 2.5 TFLOPS). As 4x4 matrices, for fewer accesses (the browser adds a bounds check to each).
+// The sums are 32-bit, only those of a step (32 products) are 16-bit
+class MatMulF16Program implements WebGPUProgram {
+  variableNames = ["X", "W"]
+  variableComponents = [4, 4]
+  outputShape: number[]
+  shaderKey = "q4MatMulF16"
+  dispatchLayout: { x: number[] }
+  dispatch: Size3
+  workgroupSize: Size3 = [(F16_TOKENS / 4) * (F16_ROWS / 4), 1, 1] // 4 tokens and 4 rows per thread
+  uniforms = `${ROW_UNIFORMS} numTokens : i32,`
+
+  constructor(outputShape: number[], numRows: number, numTokens: number) {
+    this.outputShape = outputShape // [..., numRows]
+    this.dispatchLayout = { x: allDims(outputShape) }
+    this.dispatch = [Math.ceil(numRows / F16_ROWS) * Math.ceil(numTokens / F16_TOKENS), 1, 1]
+  }
+
+  getUserCode() {
+    const [threads] = this.workgroupSize
+    return `
+      ${ROW_SNIPPET}
+      var<workgroup> xTile : array<mat4x4<f16>, ${(F16_TOKENS / 4) * BLOCKS}>; // [token / 4, column / 4]: [token][column]
+      var<workgroup> wTile : array<mat4x4<f16>, ${(F16_ROWS / 4) * BLOCKS}>; // [row / 4, column / 4]: [column][row]
+      // after the end: the last token again, not written. Clamped to the range of f16
+      fn getInputs(token : i32, col : i32) -> vec4<f16> {
+        let x = X[min(token, uniforms.numTokens - 1) * uniforms.rowVecs * ${BLOCKS} + col];
+        return vec4<f16>(clamp(x, vec4<f32>(-65504.0), vec4<f32>(65504.0)));
+      }
+      fn main(index : i32) {
+        let wg = i32(workgroupId.z * numWorkgroups.x * numWorkgroups.y + workgroupId.y * numWorkgroups.x + workgroupId.x);
+        let local = i32(localIndex);
+        let tokenTiles = (uniforms.numTokens + ${F16_TOKENS - 1}) / ${F16_TOKENS};
+        let tileToken = (wg % tokenTiles) * ${F16_TOKENS};
+        let tileRow = (wg / tokenTiles) * ${F16_ROWS};
+        let tokenBlock = local / ${F16_ROWS / 4};
+        let rowBlock = local % ${F16_ROWS / 4};
+        var sums = mat4x4<f32>(); // [token][row]
+        for (var j = 0; j < uniforms.rowVecs; j = j + 1) {
+          for (var i = local; i < ${(F16_TOKENS / 4) * BLOCKS}; i = i + ${threads}) {
+            let token = tileToken + 4 * (i / ${BLOCKS});
+            let col = j * ${BLOCKS} + i % ${BLOCKS};
+            xTile[i] = mat4x4<f16>(${four((t) => `getInputs(token + ${t}, col)`).join(", ")});
+          }
+          // a word (8 weights) of 4 rows
+          for (var i = local; i < ${(F16_ROWS / 4) * (BLOCKS / 2)}; i = i + ${threads}) {
+            let firstRow = tileRow + 4 * (i / ${BLOCKS / 2});
+            ${four(
+              (r) => `
+            let row${r} = min(firstRow + ${r}, uniforms.numRows - 1);
+            let word${r} = bitcast<vec4<u32>>(W[row${r} * uniforms.rowVecs + j])[i % ${BLOCKS / 2}];
+            let scaleBias${r} = getScaleBias(row${r}, j);
+            let even${r} = vec4<f16>(getEven(word${r}) * scaleBias${r}.x + scaleBias${r}.y);
+            let odd${r} = vec4<f16>(getOdd(word${r}) * scaleBias${r}.x + scaleBias${r}.y);`,
+            ).join("")}
+            let even = transpose(mat4x4<f16>(even0, even1, even2, even3));
+            let odd = transpose(mat4x4<f16>(odd0, odd1, odd2, odd3));
+            wTile[2 * i] = mat4x4<f16>(even[0], odd[0], even[1], odd[1]);
+            wTile[2 * i + 1] = mat4x4<f16>(even[2], odd[2], even[3], odd[3]);
+          }
+          workgroupBarrier();
+          var stepSums = mat4x4<f16>();
+          for (var k = 0; k < ${BLOCKS}; k = k + 1) {
+            stepSums = stepSums + wTile[rowBlock * ${BLOCKS} + k] * xTile[tokenBlock * ${BLOCKS} + k];
+          }
+          sums = sums + mat4x4<f32>(${four((t) => `vec4<f32>(stepSums[${t}])`).join(", ")});
+          workgroupBarrier();
+        }
+        for (var t = 0; t < 4; t = t + 1) {
+          let token = tileToken + 4 * tokenBlock + t;
+          for (var r = 0; r < 4; r = r + 1) {
+            let row = tileRow + 4 * rowBlock + r;
+            if (token < uniforms.numTokens && row < uniforms.numRows) {
+              result[token * uniforms.numRows + row] = sums[t][r];
+            }
+          }
+        }
+      }
+    `
+  }
+}
+
 // x: float32 [..., cols] with numTokens rows -> float32 outputShape [..., rows]
 // matVecConfig: for one token (benchmarks)
 export function runMatMul(
@@ -254,7 +347,9 @@ export function runMatMul(
     const program = new MatVecProgram(outputShape, storage.rows, matVecConfig)
     return backend.runWebGPUProgram(program, inputs, "float32", int32Uniforms(...rowUniforms))
   }
-  const program = new MatMulProgram(outputShape, storage.rows, numTokens)
+  const useF16 = MATMUL_CONFIG.useF16 && hasShaderF16(backend.device)
+  const Program = useF16 ? MatMulF16Program : MatMulProgram
+  const program = new Program(outputShape, storage.rows, numTokens)
   const uniforms = int32Uniforms(...rowUniforms, numTokens)
   return backend.runWebGPUProgram(program, inputs, "float32", uniforms)
 }

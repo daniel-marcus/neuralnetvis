@@ -2,10 +2,12 @@ import * as tf from "@tensorflow/tfjs"
 import "@tensorflow/tfjs-backend-webgpu"
 import { skipIdentityTransposes } from "@/model/skip-identity-transposes"
 import { registerPackedKernels } from "@/model/packed/packed"
+import { enableShaderF16 } from "@/model/packed/shader-f16"
 import { runChecks, measureSpeed } from "./checks"
 import { runSceneChecks } from "./scene-checks"
 import { isConfigArg, measureChat } from "./chat-speed"
 import { measureMatVec, sweepMatVec } from "./matvec-speed"
+import { measurePrefill, profilePrefill } from "./prefill-speed"
 
 // page for checks.ts: buttons, or window.webgpuChecks.run() (run.mts)
 
@@ -16,6 +18,7 @@ const log = (line: string) => {
 }
 
 async function init() {
+  enableShaderF16()
   await tf.setBackend("webgpu")
   // as tf-backend.ts (not imported: it depends on the app's store)
   tf.env().set("WEBGPU_CPU_FORWARD", false)
@@ -46,6 +49,14 @@ async function run(parts = ["checks", "scene", "speed"]) {
   if (parts.includes("chat")) {
     log("[speed: answers of LFM3-1.7B in the chat]")
     await measureChat(log, parts.filter(isConfigArg))
+  }
+  if (parts.includes("prefill")) {
+    log("[speed: LFM3-1.7B reads a prompt]")
+    await measurePrefill(log, parts)
+  }
+  if (parts.includes("prefill-profile")) {
+    log("[GPU time per program: LFM3-1.7B reads a prompt]")
+    await profilePrefill(log, parts)
   }
   const results = []
   if (parts.includes("checks")) results.push(await runChecks(log))

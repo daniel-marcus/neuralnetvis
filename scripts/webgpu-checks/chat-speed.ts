@@ -27,7 +27,7 @@ function parseConfig(arg: string): MatVecConfig {
 }
 
 // from .models instead of Hugging Face (see model-files.mts), and no second copy in the Cache Storage
-function useLocalModelFiles() {
+export function useLocalModelFiles() {
   const originalFetch = window.fetch
   window.fetch = (input, init) => {
     const isExternal = typeof input === "string" && input.startsWith(HUGGING_FACE)

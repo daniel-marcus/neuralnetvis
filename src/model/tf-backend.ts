@@ -6,6 +6,7 @@ import { setWasmPaths } from "@tensorflow/tfjs-backend-wasm"
 import { getModel, useGlobalStore } from "@/store"
 import { skipIdentityTransposes } from "./skip-identity-transposes"
 import { registerPackedKernels } from "./packed/packed"
+import { enableShaderF16 } from "./packed/shader-f16"
 
 setWasmPaths("/wasm/")
 
@@ -19,6 +20,7 @@ tf.env().set("WEBGPU_DEFERRED_SUBMIT_BATCH_SIZE", 60)
 
 for (const backend of getAvailableBackends()) skipIdentityTransposes(backend)
 registerPackedKernels() // 4-bit weights (WebGPU)
+enableShaderF16() // for their matrix products
 
 export type Backend = "webgpu" | "wasm" | "webgl" | "cpu"
 

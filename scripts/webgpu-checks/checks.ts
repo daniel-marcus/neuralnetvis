@@ -1,6 +1,8 @@
 import * as tf from "@tensorflow/tfjs"
 import { GROUP_SIZE, unpackWeight, type QuantizedWeight } from "@/model/packed/format"
 import { isPacked, makePackedTensor, packedStats } from "@/model/packed/packed"
+import { MATMUL_CONFIG } from "@/model/packed/programs"
+import { hasShaderF16 } from "@/model/packed/shader-f16"
 import { ReversibleEmbedding } from "@/model/layers/reversible-embedding"
 import type { CachedKeysValues } from "@/model/layers/multi-head-attention"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
@@ -124,6 +126,8 @@ const grad = (layer: tf.layers.Layer) =>
 
 // ---------------------------------------------------------------------------------------------------------------
 
+const F16_TOLERANCE = 3e-3 // about 3 times the rounding errors of these random weights
+
 export async function runChecks(log: Log): Promise<Result> {
   const result: Result = { passed: 0, failed: [] }
 
@@ -163,6 +167,26 @@ export async function runChecks(log: Log): Promise<Result> {
     else result.failed.push(name)
     const info = `[${shape}] rel. diff ${diff.toExponential(1)}, fast: ${formatCounts(counts.fast)}, fallback: ${formatCounts(counts.fallback)}`
     log(`  ${ok ? "ok  " : "FAIL"} ${name}: ${info}${ok ? "" : ` (${problems.join(", ")})`}`)
+  }
+
+  // matrix products of several tokens: with 32-bit and (if the GPU has them) 16-bit floats
+  async function checkMatMul(
+    name: string,
+    packed: () => tf.Tensor,
+    reference: () => tf.Tensor | ArrayLike<number>,
+  ) {
+    const { useF16 } = MATMUL_CONFIG
+    const hasF16 = hasShaderF16((tf.backend() as WebGPUBackend).device)
+    try {
+      MATMUL_CONFIG.useF16 = false
+      await check(name, packed, reference, { noFallbacks: true })
+      MATMUL_CONFIG.useF16 = true
+      const options = { noFallbacks: true, tolerance: F16_TOLERANCE }
+      if (hasF16) await check(`${name}, f16`, packed, reference, options)
+      else log(`  skipped ${name}, f16: not supported by the GPU`)
+    } finally {
+      MATMUL_CONFIG.useF16 = useF16
+    }
   }
 
   const memBefore = tf.memory()
@@ -226,9 +250,9 @@ export async function runChecks(log: Log): Promise<Result> {
   const x1 = tf.randomNormal([1, 1, K])
   const x7 = tf.randomNormal([1, 7, K])
   await check("1 token", apply(dense, x1), apply(denseRef, x1), { noFallbacks: true })
-  await check("7 tokens", apply(dense, x7), apply(denseRef, x7), { noFallbacks: true })
+  await checkMatMul("7 tokens", apply(dense, x7), apply(denseRef, x7))
   const x128 = tf.randomNormal([1, 128, K])
-  await check("128 tokens", apply(dense, x128), apply(denseRef, x128), { noFallbacks: true })
+  await checkMatMul("128 tokens", apply(dense, x128), apply(denseRef, x128))
   await check(
     "tf.add(kernel, 1)",
     () => tf.add(w.packed, 1),
@@ -271,7 +295,7 @@ export async function runChecks(log: Log): Promise<Result> {
   const h1 = tf.randomNormal([1, 1, H])
   const h3 = tf.randomNormal([1, 3, H])
   await check("logits, 1 token", apply(emb, h1), apply(embRef, h1), { noFallbacks: true })
-  await check("logits, 3 tokens", apply(emb, h3), apply(embRef, h3), { noFallbacks: true })
+  await checkMatMul("logits, 3 tokens", apply(emb, h3), apply(embRef, h3))
 
   // --- RotaryGroupQueryAttention: kernels [dim, heads, headDim] / [heads, headDim, dim] from torch [out, in]
   const [dim, nq, nkv, hd] = [512, 8, 4, 64]
@@ -289,7 +313,7 @@ export async function runChecks(log: Log): Promise<Result> {
   att.setWeights([q.packed, k.packed, v.packed, o.packed, ...norms])
   attRef.setWeights([q.f32, k.f32, v.f32, o.f32, ...norms])
   log(`[RotaryGroupQueryAttention dim ${dim}, ${nq}/${nkv} heads]`)
-  await check("5 tokens", apply(att, xa), apply(attRef, xa), { noFallbacks: true })
+  await checkMatMul("5 tokens", apply(att, xa), apply(attRef, xa))
   type Cached = { attendWithCache: (x: tf.Tensor) => Record<"output" | "key" | "value", tf.Tensor> }
   const xa1 = tf.randomNormal([1, 1, dim])
   const attend = (layer: tf.layers.Layer) => () => {
@@ -313,7 +337,7 @@ export async function runChecks(log: Log): Promise<Result> {
   att3.setWeights([q.packed, k.packed, v.packed, o.packed, ...norms, g.packed])
   att3Ref.setWeights([q.f32, k.f32, v.f32, o.f32, ...norms, g.f32])
   log("[RotaryGroupQueryAttention with the options of LFM3]")
-  await check("7 tokens", apply(att3, xa7), apply(att3Ref, xa7), { noFallbacks: true })
+  await checkMatMul("7 tokens", apply(att3, xa7), apply(att3Ref, xa7))
   // prompt of 5 tokens, then one by one: the cache is cut to the window
   const attendStepwise = (layer: tf.layers.Layer) => () => {
     const { attendWithCache } = layer as unknown as {
@@ -329,9 +353,7 @@ export async function runChecks(log: Log): Promise<Result> {
     const third = attendWithCache.call(layer, xa7.slice([0, 6], [1, 1]), second)
     return tf.concat([first.output, second.output, third.output], 1)
   }
-  await check("5 + 1 + 1 tokens (KV cache)", attendStepwise(att3), apply(att3Ref, xa7), {
-    noFallbacks: true,
-  })
+  await checkMatMul("5 + 1 + 1 tokens (KV cache)", attendStepwise(att3), apply(att3Ref, xa7))
 
   // --- moving to the CPU backend and back (e.g. a backend switch for training)
   log("[backends]")

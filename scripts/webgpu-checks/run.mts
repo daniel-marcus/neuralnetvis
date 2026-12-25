@@ -34,7 +34,8 @@ async function main() {
     page.on("pageerror", (e) => console.error(e))
     await page.goto(url)
     const parts = process.argv.slice(2) // "checks", "scene", "speed" (incl. matvec), "matvec" and/or
-    // "matvec-sweep", "chat" (downloads LFM3-1.7B once, see chat-speed.ts), default: the first three
+    // "matvec-sweep", "chat", "prefill", "prefill-profile" (these download LFM3-1.7B once, see chat-speed.ts and
+    // prefill-speed.ts), default: the first three
     const { failed } = await page.evaluate(
       (p) => (window as unknown as ChecksWindow).webgpuChecks.run(p.length ? p : undefined),
       parts,
