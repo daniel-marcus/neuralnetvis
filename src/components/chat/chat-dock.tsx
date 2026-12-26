@@ -204,12 +204,7 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
                 onSelect={(option) => setSelected(option.value)}
                 onPick={pick}
               />
-              <Hint>
-                {isTypedAnswer
-                  ? "Enter sends your answer"
-                  : "↑/↓ select · Enter picks · or type another answer"}{" "}
-                · Esc stops
-              </Hint>
+              <Hint>{getQuestionHint(isTypedAnswer, openQuestion.isChoice)} · Esc stops</Hint>
             </div>
           )}
           <ModelStatus />
@@ -239,6 +234,11 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
   )
 }
 
+function getQuestionHint(isTyped: boolean, isChoice?: boolean) {
+  if (isTyped) return isChoice ? "clear the input to select an option" : "Enter sends your answer"
+  return `↑/↓ select · Enter picks${isChoice ? "" : " · or type another answer"}`
+}
+
 const PromptLabel = () => <span className="text-marker font-bold">{"> "}</span>
 
 async function addFiles(dropped: File[]) {
@@ -264,7 +264,11 @@ function submit(value: string, exit: () => void): string | void {
   if (input) addHistory(input)
   if (input.startsWith("/")) return runCommand(input, exit)
   if (question) {
-    if (input) question.answer(input)
+    if (!input) return
+    const option = question.options.find((o) => o.toLowerCase() === input.toLowerCase())
+    if (option || !question.isChoice) return question.answer(option ?? input)
+    notify(<Hint>pick one of the options, or type it</Hint>)
+    return value
   } else if (model.status === "ready") {
     if (input) void sendMessage(input)
   } else if (model.status === "confirm" || model.status === "error") {

@@ -1,3 +1,4 @@
+import { acceptDecline } from "./accept-decline"
 import { computeCsv } from "./compute-csv"
 import { editFile } from "./edit-file"
 import { editManyFiles } from "./edit-many-files"
@@ -12,6 +13,7 @@ export const tasks: EvalTask[] = [
   findInFolder,
   editFile,
   computeCsv,
+  acceptDecline,
   recallFact,
   keepInstruction,
   editManyFiles,

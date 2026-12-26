@@ -54,7 +54,7 @@ export const searchWikipedia: BuiltInTool = {
         explaintext: 1,
         exlimit: "max",
       },
-      signal,
+      { service: "wikipedia.org", query: String(query), signal },
     )
     const pages = response.query?.pages ?? []
     if (!pages.length) throw new Error(`no article found for: ${query}`)

@@ -1,4 +1,4 @@
-import type { Message } from "@/agent/types"
+import type { Message, ToolCall } from "@/agent/types"
 
 // context lengths
 export const LARGE = 16384
@@ -7,6 +7,7 @@ export const SMALL = 4096
 export interface Outcome {
   answer: string // to the last prompt
   files: Record<string, string>
+  toolCalls: ToolCall[] // of all turns
 }
 
 // One variant of a task

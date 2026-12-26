@@ -1,3 +1,4 @@
+import { checkCloudAccess } from "../permissions"
 import type {
   AssistantMessage,
   ChatBackend,
@@ -32,6 +33,7 @@ interface ModelList {
 }
 
 interface ModelInfo {
+  remote_host?: string
   capabilities?: string[]
   model_info?: Record<string, unknown>
 }
@@ -56,17 +58,21 @@ export async function listOllamaModels(signal?: AbortSignal): Promise<OllamaMode
   const { models = [] } = (await (await request("/api/tags", { signal })).json()) as ModelList
   return models
     .filter((m) => !m.capabilities || m.capabilities.includes("completion")) // no embedding models
-    .map((m) => ({ name: m.name, isRemote: !!m.remote_host }))
+    .map((m) => ({ name: m.name, isRemote: !!m.remote_host || isCloudName(m.name) }))
 }
+
+// e.g. gpt-oss:120b-cloud
+const isCloudName = (name: string) => /[:-]cloud$/.test(name)
 
 export async function loadOllamaBackend(name: string, signal?: AbortSignal) {
   const res = await request("/api/show", { body: { model: name }, signal })
-  const { capabilities = [], model_info = {} } = (await res.json()) as ModelInfo
+  const { capabilities = [], model_info = {}, remote_host } = (await res.json()) as ModelInfo
   const length = Object.entries(model_info).find(([key]) => key.endsWith(".context_length"))?.[1]
   return new OllamaBackend({
     name,
     contextLength: Math.min(Number(length) || MAX_CONTEXT_LENGTH, MAX_CONTEXT_LENGTH),
     supportsTools: capabilities.includes("tools"),
+    isRemote: !!remote_host || isCloudName(name),
   })
 }
 
@@ -74,18 +80,21 @@ interface OllamaOptions {
   name: string
   contextLength: number
   supportsTools: boolean
+  isRemote?: boolean // asks before it gets files of the user
 }
 
 export class OllamaBackend implements ChatBackend {
   name: string
   contextLength: number
   readonly supportsTools: boolean
+  private readonly isRemote: boolean
   private tokensPerChar = 1 / CHARS_PER_TOKEN // of the last prompt
 
-  constructor({ name, contextLength, supportsTools }: OllamaOptions) {
+  constructor({ name, contextLength, supportsTools, isRemote = false }: OllamaOptions) {
     this.name = name
     this.contextLength = contextLength
     this.supportsTools = supportsTools
+    this.isRemote = isRemote
   }
 
   async *chat({
@@ -122,12 +131,14 @@ export class OllamaBackend implements ChatBackend {
       },
     }
 
-    const start = performance.now()
+    let start = 0
     let firstTokenMs: number | undefined
     let [content, thinking, numChunks] = ["", "", 0]
     const toolCalls: ToolCall[] = []
     let last: ResponseChunk | undefined
     try {
+      if (this.isRemote) await checkCloudAccess(this.name, signal) // each time: files can be added in between
+      start = performance.now()
       const res = await request("/api/chat", { body, signal })
       for await (const chunk of withPauses(readLines(res), TOOL_CALL_PAUSE_MS)) {
         if (!chunk) {

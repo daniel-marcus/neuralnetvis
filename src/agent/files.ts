@@ -18,6 +18,8 @@ export interface MountedFolder {
 
 // Paths are relative to the root, directories are only prefixes of them (data/a.csv)
 export class FileStore {
+  /** Whether there have been files of the user since the last clear(): the model may still know them, see permissions.ts */
+  hasUserFiles = false
   private contents = new Map<string, string>()
   private folder?: MountedFolder
   private sortedPaths?: string[] // cached: a folder can have thousands
@@ -25,6 +27,7 @@ export class FileStore {
   /** Replaces the previous folder, without one it is only removed. Files in memory are kept. */
   mount(folder?: MountedFolder) {
     this.folder = folder
+    if (folder) this.hasUserFiles = true
     this.sortedPaths = undefined
   }
 
@@ -92,6 +95,7 @@ export class FileStore {
   clear() {
     this.contents.clear()
     this.mount(undefined)
+    this.hasUserFiles = false
   }
 }
 

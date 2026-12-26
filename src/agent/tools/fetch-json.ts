@@ -1,13 +1,22 @@
+import { checkNetworkAccess } from "../permissions"
+
 const TIMEOUT = 10_000 // ms
 
-// GET request to a public API. Throws short errors, as the model reads them
+interface FetchOptions {
+  service: string // see checkNetworkAccess
+  query: string // shown to the user, if they have to allow the request
+  signal?: AbortSignal
+}
+
+// GET request to a public API. All requests of tools have to go through it: it asks the user first, if necessary. Throws short errors, as the model reads them
 export async function fetchJson<T>(
   url: string,
   params: Record<string, string | number>,
-  signal?: AbortSignal,
+  { service, query, signal }: FetchOptions,
 ): Promise<T> {
   const { host } = new URL(url)
   const search = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))
+  await checkNetworkAccess({ host, service, query }, signal)
   const timeout = AbortSignal.timeout(TIMEOUT)
   let res: Response
   try {

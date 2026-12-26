@@ -1,6 +1,7 @@
 import { attachFiles } from "@/agent/attachments"
 import { files } from "@/agent/files"
 import { runAgent } from "@/agent/loop"
+import { resetPermissions } from "@/agent/permissions"
 import { onQuestion } from "@/agent/questions"
 import { createTurn, getTurnStats, reduceTurn, type Turn } from "@/agent/turn"
 import { getActiveTools } from "@/components/chat/active-tools"
@@ -25,6 +26,9 @@ export async function runTask(
   const { files: fixtures, prompts, check } = task.create(seed)
   files.clear()
   for (const [path, content] of Object.entries(fixtures)) files.write(path, content)
+  files.hasUserFiles = true // as in the app: network access has to be allowed
+  resetPermissions()
+  // no valid option to allow something: network access is always declined
   onQuestion(async () => "I can't answer now, decide yourself")
   const tools = getActiveTools(backend.name, {}).filter((t) =>
     task.tools ? task.tools.includes(t.name) : !ONLINE_TOOLS.includes(t.name),
@@ -56,7 +60,8 @@ export async function runTask(
   const last = lastTurn?.steps.at(-1)
   // text before a tool call is no answer
   const answer = last?.result && !last.toolRuns.length ? last.text : ""
-  const outcome = { answer, files: Object.fromEntries(files.entries()) }
+  const toolCalls = turns.flatMap((t) => t.steps.flatMap((s) => s.toolRuns.map((r) => r.call)))
+  const outcome = { answer, files: Object.fromEntries(files.entries()), toolCalls }
   const failure = signal.aborted ? errors.at(-1) : check(outcome)
   const stats = { ...getStats(turns), retries, ms }
   return { task: task.name, context, seed, failure, errors, stats, messages }

@@ -1,8 +1,9 @@
-// Questions of the model to the user. How they are shown and answered is up to the UI, see onQuestion
+// Questions to the user, of the model (ask_user) or before something is sent (see permissions.ts). How they are shown and answered is up to the UI, see onQuestion
 
 export interface Question {
   text: string
   options: string[] // suggested answers, the user can also answer with something else
+  isChoice?: boolean // only the options are valid answers
 }
 
 // Resolves with the answer, rejects if the signal is aborted

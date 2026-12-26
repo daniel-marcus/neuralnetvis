@@ -7,6 +7,7 @@ import {
   type ToolRun,
   type Turn,
 } from "@/agent/turn"
+import { useGlobalStore } from "@/store"
 import { Highlighted, Spinner, useFrame } from "../tui"
 import { Hint } from "./commands"
 import { DiffView } from "./diff-view"
@@ -25,7 +26,6 @@ export const TurnView = memo(function TurnView({ turn, previous, showTrace }: Tu
   const [toggled, setToggled] = useState({ showTrace, isOpen: showTrace })
   const isOpen = toggled.showTrace === showTrace ? toggled.isOpen : showTrace
   const { steps, error, isRunning } = turn
-  const activity = getActivity(turn)
   const isAborted = steps.at(-1)?.result?.finishReason === "aborted"
   return (
     <div className="mt-[1lh]">
@@ -39,7 +39,7 @@ export const TurnView = memo(function TurnView({ turn, previous, showTrace }: Tu
         // the error of the last step is shown below, if the model didn't get another try
         <StepView key={i} step={step} showError={i < steps.length - 1 || !error} />
       ))}
-      {isRunning && <Busy key={activity} activity={activity} />}
+      {isRunning && <Activity turn={turn} />}
       {isAborted && <Hint>interrupted</Hint>}
       {error && (
         <div>
@@ -140,6 +140,12 @@ const ToolResult = ({ run: { result, isError } }: { run: ToolRun }) => (
     )}
   </>
 )
+
+function Activity({ turn }: { turn: Turn }) {
+  const isWaiting = useGlobalStore((s) => !!s.chat.question) // of the model or for a permission
+  const activity = isWaiting ? "Waiting for your answer" : getActivity(turn)
+  return <Busy key={activity} activity={activity} />
+}
 
 function Busy({ activity }: { activity: string }) {
   const frame = useFrame(true)

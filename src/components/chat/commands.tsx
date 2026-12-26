@@ -1,6 +1,7 @@
 import { listOllamaModels } from "@/agent/backends/ollama"
 import { files } from "@/agent/files"
 import { scanFolder } from "@/agent/folder"
+import { resetPermissions } from "@/agent/permissions"
 import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { formatBytes } from "@/utils/helpers"
@@ -232,6 +233,7 @@ const commands: Record<string, Command> = {
       const { isRunning, clear, notify } = getChat()
       if (isRunning) return notify(BUSY_NOTICE)
       clear()
+      resetPermissions()
       files.clear() // the new conversation doesn't know about them
     },
   },

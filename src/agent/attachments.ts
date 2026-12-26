@@ -24,7 +24,9 @@ export async function addUserFile(files: FileStore, file: File): Promise<FileInf
   checkFileSize(file.name, file.size / 3) // before reading it: UTF-8 has up to 3 bytes per UTF-16 unit
   const content = decodeText(await file.arrayBuffer())
   if (content === undefined) throw new Error(`not a text file (UTF-8): ${file.name}`)
-  return files.write(await getFreePath(files, toMentionable(file.name), content), content)
+  const info = files.write(await getFreePath(files, toMentionable(file.name), content), content)
+  files.hasUserFiles = true
+  return info
 }
 
 // macOS has decomposed umlauts in file names, typed ones are composed
