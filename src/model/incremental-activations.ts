@@ -48,6 +48,8 @@ const createState = (): TextState => ({
   convInputs: new Map(),
 })
 
+const UNKNOWN_TOKEN = -1 // still on the GPU, never the start of another text
+
 const copy = (t: tf.Tensor) => tf.keep(t.clone()) // shares the data
 
 const mapCache = (
@@ -165,6 +167,20 @@ export class IncrementalActivations {
     return { start, rows, output: this.state.rows.get(this.model.outputs[0])!.clone() }
   }
 
+  // The last position of the output for the tokens and one more that is still on the GPU [1, 1]: the next forward pass
+  // can start before the token is known. setToken has to be called with it, then the text can be continued.
+  // undefined if disposed in the meantime (e.g. new model)
+  updateWithGpuToken(tokens: number[], token: tf.Tensor, output: tf.SymbolicTensor) {
+    if (!this.hasLastRowOnly(output)) throw new Error("only for the last position of an output")
+    if (!this.update(tokens, [])) return
+    this.append([UNKNOWN_TOKEN], token)
+    const stateTokens = this.state.tokens // the state can be another one when the token is known
+    return {
+      output: this.state.rows.get(output)!.clone(),
+      setToken: (value: number) => void (stateTokens[tokens.length] = value),
+    }
+  }
+
   // the tokens that have to be computed to get from the state to the text
   private prepare(tokens: number[]) {
     const reusable = this.getReusable(tokens)
@@ -181,9 +197,9 @@ export class IncrementalActivations {
     return this.isLastOnly || output === this.model.outputs[0]
   }
 
-  // returns the new rows that are not kept
-  private append(newTokens: number[]) {
-    const newRows = this.run(newTokens)
+  // returns the new rows that are not kept. gpuTokens [1, T]: the new tokens, if they are already on the GPU
+  private append(newTokens: number[], gpuTokens?: tf.Tensor) {
+    const newRows = this.run(newTokens, gpuTokens)
     const notKept: tf.Tensor[] = []
     for (const [i, output] of this.outputs.entries()) {
       if (!this.keepRows && !this.hasLastRowOnly(output)) {
@@ -206,10 +222,10 @@ export class IncrementalActivations {
   }
 
   // the outputs at the new positions [1, T, ...], walks the model graph with only the new tokens
-  private run(newTokens: number[]) {
+  private run(newTokens: number[], gpuTokens?: tf.Tensor) {
     const offset = this.state.tokens.length
     return tf.tidy(() => {
-      const input = tf.tensor2d([newTokens], [1, newTokens.length], "int32")
+      const input = gpuTokens ?? tf.tensor2d([newTokens], [1, newTokens.length], "int32")
       const values = new Map<tf.SymbolicTensor, tf.Tensor>([[this.model.inputs[0], input]])
       for (const symbolic of this.order) {
         if (values.has(symbolic)) continue

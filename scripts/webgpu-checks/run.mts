@@ -4,8 +4,8 @@ import puppeteer from "puppeteer"
 import { createServer } from "vite"
 
 // WebGPU checks in Chrome, pnpm test:webgpu: packed 4-bit weights (src/model/packed, checks.ts), activations in the
-// buffers of the scene (scene-checks.ts)
-// The Node tests (vitest) have no WebGPU. Run after changes to src/model/packed and after tfjs updates
+// buffers of the scene (scene-checks.ts), sampling on the GPU (sampler-checks.ts)
+// The Node tests (vitest) have no WebGPU. Run after changes to src/model/packed or gpu-sampler.ts and after tfjs updates
 // (packed.ts patches the WebGPU backend). Exit code 1 if a check fails.
 
 const root = path.dirname(fileURLToPath(import.meta.url))
@@ -33,9 +33,9 @@ async function main() {
     page.on("console", (msg) => console.log(msg.text()))
     page.on("pageerror", (e) => console.error(e))
     await page.goto(url)
-    const parts = process.argv.slice(2) // "checks", "scene", "speed" (incl. matvec), "matvec" and/or
+    const parts = process.argv.slice(2) // "checks", "scene", "sampler", "speed" (incl. matvec), "matvec" and/or
     // "matvec-sweep", "chat", "prefill", "prefill-profile" (these download LFM3-1.7B once, see chat-speed.ts and
-    // prefill-speed.ts), default: the first three
+    // prefill-speed.ts), default: the first four
     const { failed } = await page.evaluate(
       (p) => (window as unknown as ChecksWindow).webgpuChecks.run(p.length ? p : undefined),
       parts,

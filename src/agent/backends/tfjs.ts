@@ -5,11 +5,13 @@ import {
   freeUnusedGpuBuffers,
   MAX_UNUSED_BYTES,
 } from "@/model/free-gpu-buffers"
+import { canSampleOnGpu, GpuSampler } from "@/model/gpu-sampler"
 import { IncrementalActivations } from "@/model/incremental-activations"
 import type { ChatOptions } from "../types"
 
 // long prompts in chunks: less memory, and the page can render in between
 const PREFILL_CHUNK = 128
+const DEFAULT_MAX_TOKENS = 512
 // The attention scores [heads, chunk, positions] have to fit into a buffer: WebGPU guarantees only 128 MiB, which are
 // 128 x 16384 with the 16 heads of LFM3
 const MAX_CHUNK_SCORES = PREFILL_CHUNK * 16384
@@ -50,18 +52,69 @@ export class TfjsTokenModel implements TokenModel {
     this.decoder = new IncrementalActivations(model, [this.output], { isLastOnly: true })
   }
 
-  async *generate(
+  async *generate(prompt: number[], options: GenerateOptions = {}): AsyncGenerator<number, void> {
+    const { maxTokens = DEFAULT_MAX_TOKENS } = options
+    if (maxTokens <= 0 || options.signal?.aborted) return
+    const useGpu = this.hasLogits && canSampleOnGpu(options)
+    yield* useGpu
+      ? this.generateOnGpu(prompt, maxTokens, options)
+      : this.generateInJs(prompt, maxTokens, options)
+  }
+
+  // Picks the tokens on the GPU and starts the next forward pass before the token is read: the GPU doesn't have to
+  // wait for JS. When the caller stops, the last token is already computed, but it's also part of the text.
+  // For the same reason, the token that is read during an abort is still returned: otherwise the cached text would
+  // have one more token than the answer, and a later prompt with this answer would start over
+  private async *generateOnGpu(
     prompt: number[],
-    { maxTokens = 512, signal, keepPrompt, ...sampling }: GenerateOptions = {},
-  ): AsyncGenerator<number, void> {
+    maxTokens: number,
+    { signal, keepPrompt, ...sampling }: GenerateOptions,
+  ) {
+    const tokens = [...prompt]
+    let logits = await this.predict(tokens, signal)
+    if (!logits) return
+    if (keepPrompt) this.decoder.setCheckpoint() // before the next token is added
+    const sampler = new GpuSampler(logits.size, prompt, sampling)
+    let gpuToken: tf.Tensor | undefined
+    try {
+      for (let i = 1; ; i++) {
+        gpuToken = sampler.next(logits)
+        logits.dispose()
+        const reading = gpuToken.data() // also submits the pending commands
+        const next =
+          i < maxTokens ? this.decoder.updateWithGpuToken(tokens, gpuToken, this.output) : undefined
+        if (next) logits = next.output
+        const [token] = await reading
+        gpuToken.dispose()
+        freeUnusedGpuBuffers(MAX_UNUSED_BYTES)
+        next?.setToken(token)
+        tokens.push(token)
+        yield token
+        if (i >= maxTokens || signal?.aborted) return
+        if (!next) throw new Error("Model is disposed")
+      }
+    } finally {
+      logits.dispose()
+      gpuToken?.dispose()
+      sampler.dispose()
+    }
+  }
+
+  private async *generateInJs(
+    prompt: number[],
+    maxTokens: number,
+    { signal, keepPrompt, ...sampling }: GenerateOptions,
+  ) {
     const tokens = [...prompt]
     const seen = new Set(prompt)
     for (let i = 0; i < maxTokens; i++) {
       if (signal?.aborted) return
-      const logits = await this.predict(tokens, signal)
-      if (!logits || signal?.aborted) return
+      const output = await this.predict(tokens, signal)
+      if (!output) return
+      const values = await readAndDispose(output)
+      if (signal?.aborted) return
       if (i === 0 && keepPrompt) this.decoder.setCheckpoint()
-      const token = pickToken(logits, seen, sampling)
+      const token = pickToken(this.hasLogits ? values : values.map(Math.log), seen, sampling)
       tokens.push(token)
       seen.add(token)
       yield token
@@ -83,25 +136,28 @@ export class TfjsTokenModel implements TokenModel {
     freeAllUnusedGpuBuffers()
   }
 
-  // logits of the next token
+  // logits (or probabilities, see hasLogits) of the next token
   private async predict(tokens: number[], signal?: AbortSignal) {
     let end = this.countCached(tokens)
     for (;;) {
       end = getChunkEnd(end, tokens.length)
       const output = this.decoder.update(tokens.slice(0, end), [this.output])?.[0]
       if (!output) throw new Error("Model is disposed")
-      try {
-        if (end === tokens.length) {
-          const values = (await output.data()) as Float32Array
-          return this.hasLogits ? values : values.map(Math.log)
-        }
-      } finally {
-        output.dispose()
-        freeUnusedGpuBuffers(MAX_UNUSED_BYTES)
-      }
+      if (end === tokens.length) return output
+      output.dispose()
+      freeUnusedGpuBuffers(MAX_UNUSED_BYTES)
       await new Promise((resolve) => setTimeout(resolve, 0)) // rendering, input
       if (signal?.aborted) return
     }
+  }
+}
+
+async function readAndDispose(output: tf.Tensor) {
+  try {
+    return (await output.data()) as Float32Array
+  } finally {
+    output.dispose()
+    freeUnusedGpuBuffers(MAX_UNUSED_BYTES)
   }
 }
 
