@@ -42,7 +42,7 @@
   "dependencies": {
     "@deck.gl/core": "^9.4.3",
     "@deck.gl/extensions": "^9.4.3",
-    "@deck.gl/layers": "^9.4.3",
+    "@deck.gl/layers": "^10.0.0",
     "@deck.gl/react": "^9.4.3",
     "@huggingface/tokenizers": "^0.3.0",
     "@mediapipe/drawing_utils": "^0.3.1675466124",
