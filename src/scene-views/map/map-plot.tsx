@@ -1,6 +1,6 @@
 "use client"
 
-import DeckGL from "@deck.gl/react"
+import { DeckGL } from "@deck.gl/react"
 import { OrthographicView } from "@deck.gl/core"
 import { useViewState } from "./view-state"
 import { useLayers } from "./layers"
