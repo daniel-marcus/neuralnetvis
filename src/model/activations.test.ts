@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import * as tf from "@tensorflow/tfjs"
-import { getActivations, normalizeForLayer } from "./activations"
+import { getActivations } from "./activations"
+import { normalizeForLayer } from "./normalize-layer"
 import { IncrementalActivations } from "./incremental-activations"
 import { getSingleOutput } from "./get-layer-activations"
 import { getTokenAttribution } from "./token-attribution"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import * as tf from "@tensorflow/tfjs"
 import { useThree } from "@react-three/fiber"
 import { useSample, type Sample } from "@/data"
@@ -6,21 +6,18 @@ import { useSceneStore, isDebug } from "@/store"
 import { type ActivationStats, useActivationStats } from "./activation-stats"
 import { getLayerActivationsAsync, getSingleOutput } from "./get-layer-activations"
 import { isWebGPUBackend, useBackend } from "@/utils/webgpu"
-import { normalize, normalizeSequence, scaleNormalize } from "@/data/utils"
+import { createLatestOnly } from "@/utils/latest-only"
 import { getSeqPosition } from "@/data/next-token"
 import { imageInputRanges } from "@/data/preprocess"
-import { getTokenAttribution } from "./token-attribution"
+import { getTokenInputColors, normalizeForLayer, type TokenInput } from "./normalize-layer"
+import { hasGPUBuffers, uploadActivations } from "./upload-activations"
 import { IncrementalActivations } from "./incremental-activations"
 import { SceneActivations } from "./scene-activations"
 import { freeUnusedGpuBuffers, MAX_UNUSED_BYTES } from "./free-gpu-buffers"
 import { hasPlaceholders } from "./packed/placeholder"
-import { getLayerValues } from "@/neuron-layers/layers"
 import type Backend from "three/src/renderers/common/Backend.js"
 import type { NeuronLayer } from "@/neuron-layers"
 import type { LayerActivations } from "./types"
-import type { TokenizerType } from "@/data/tokenizer"
-import type { Dataset } from "@/data/types"
-import type { UserData } from "@/scene-views/3d-model/layer-instanced"
 
 // key: sample index and adapter version (LoRA: same model, new outputs)
 type UpdateTracker = Map<string, Set<NeuronLayer["lid"]>>
@@ -129,33 +126,15 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
     }
   }, [maybeUpdate, incremental])
 
-  // At most one update at a time: requests in the meantime replace each other, only the latest one runs
-  // afterwards. Otherwise fast input (typing, autocomplete) queues up forward passes that block the
-  // main thread and compete with rendering on the GPU.
-  const queue = useRef<{ isRunning: boolean; next?: () => Promise<void> }>({ isRunning: false })
-  const requestUpdate = useCallback(
-    async (sample?: Sample, focusIdx?: number) => {
-      const q = queue.current
-      q.next = () => maybeUpdate(sample, focusIdx) // with the current model
-      if (q.isRunning) return
-      q.isRunning = true
-      try {
-        while (q.next) {
-          const update = q.next
-          q.next = undefined
-          await update().catch((e) => console.error("Error updating activations", e))
-        }
-      } finally {
-        q.isRunning = false
-      }
-    },
-    [maybeUpdate],
+  // at most one update at a time: otherwise fast input (typing, autocomplete) queues up forward passes that block the
+  // main thread and compete with rendering on the GPU
+  const [requestUpdate] = useState(() =>
+    createLatestOnly((e) => console.error("Error updating activations", e)),
   )
-
   useEffect(() => {
     if (!hasRendered) return // make sure scene has rendered at least once for activation buffer binding
-    requestUpdate(currSample, currFocusIdx)
-  }, [currSample, currFocusIdx, requestUpdate, hasRendered])
+    requestUpdate(() => maybeUpdate(currSample, currFocusIdx))
+  }, [currSample, currFocusIdx, requestUpdate, maybeUpdate, hasRendered])
 
   return null
 }
@@ -200,7 +179,6 @@ export async function getActivations(
     incremental,
   }: GetActivationsOptions,
 ) {
-  const tfBackend = tf.getBackend()
   await tf.ready()
   const isIncremental = !!incremental && typeof seqPos === "number"
   const tokens = isIncremental ? Array.from(sample.X.slice(0, seqPos + 1)) : []
@@ -254,14 +232,9 @@ export async function getActivations(
               numPositions,
             })
       try {
-        // WebGPU: try to copy the buffer directly in GPU
-        let gpuUpdateSuccess = tryWebGPUUpdate({ backend, tfBackend, normalized, layer })
-        // fallback if WebGPU is not available or failed: WASM/WebGL via CPU
-        if (!gpuUpdateSuccess) {
-          const data = await fallbackCPUUpdate({ normalized, layer })
-          // textures are updated in textured-layer.tsx
-          newLayerActivations[layer.index] = { normalizedActivations: data }
-        }
+        const data = await uploadActivations({ backend, normalized, layer })
+        // textures are updated in layer-textured.tsx
+        if (data) newLayerActivations[layer.index] = { normalizedActivations: data }
 
         if (layer.layerPos === "output") {
           // for output layers we still need to download the activations for output ranking & regression labels
@@ -304,128 +277,4 @@ function createIncremental(
   } catch {
     return undefined // layers that mix positions, e.g. LSTM: full forward passes
   }
-}
-
-// WebGPU: buffers exist after the layers have been rendered
-function hasGPUBuffers(backend: Backend, layers: NeuronLayer[]) {
-  if (!isWebGPUBackend(backend)) return false
-  return layers.every((l) => !!backend.get(l.page.attribute)?.buffer)
-}
-
-interface TokenInput {
-  tokenizer: TokenizerType
-  task?: Dataset["task"]
-}
-
-// token ids as colors don't mean anything: classification shows the impact of each token on the prediction,
-// nextToken stays neutral (fill instead of zeros: created on the GPU, so the buffer can be copied directly)
-function getTokenInputColors(
-  model: tf.LayersModel,
-  sample: Sample,
-  { tokenizer, task }: TokenInput,
-) {
-  return task === "classification"
-    ? getTokenAttribution(model, sample.xTensor, sample.X, tokenizer)
-    : tf.fill(sample.xTensor.shape, 0)
-}
-
-interface NormalizeForLayerProps {
-  actTensor: tf.Tensor<tf.Rank>
-  layer: NeuronLayer
-  isRegression?: boolean
-  layerStats?: ActivationStats
-  inputRange?: [number, number]
-  numPositions?: number // token models: the text's positions (without padding), see normalizeSequence
-}
-
-export function normalizeForLayer({
-  actTensor,
-  layer,
-  isRegression,
-  layerStats,
-  inputRange,
-  numPositions,
-}: NormalizeForLayerProps) {
-  const isSoftmax = layer.tfLayer.getConfig().activation === "softmax"
-  return tf.tidy(() => {
-    // color input: back to [0, 1], as the preprocessed values can be negative (e.g. MobileNet: [-1, 1])
-    const [min, max] = inputRange ?? [0, 1]
-    const isShifted = layer.hasColorChannels && (min !== 0 || max !== 1)
-    const source = isShifted ? actTensor.sub(min).div(max - min) : actTensor
-    const tensor = layer.hasColorChannels
-      ? source.transpose([0, 3, 1, 2]) // make channelIdx the first dimension to access separate color channels with offset ( [...allRed, ...allGreen, ...allBlue] )
-      : source
-    if (isRegression && layer.layerPos === "hidden" && layerStats) {
-      const { mean, std } = layerStats
-      const meanTensor = tf.tensor(mean)
-      const stdTensor = tf.tensor(std)
-      return scaleNormalize(tensor, meanTensor, stdTensor)
-    } else if (isSoftmax) {
-      return tensor
-    } else if (numPositions && tensor.rank === 3) {
-      return normalizeSequence(tensor, numPositions) // [B, seqLen, D]
-    } else return normalize(tensor)
-  })
-}
-
-interface TryWebGPUUpdateProps {
-  backend: Backend
-  tfBackend: string
-  normalized: tf.Tensor<tf.Rank>
-  layer: NeuronLayer
-}
-function tryWebGPUUpdate({ backend, tfBackend, normalized, layer }: TryWebGPUUpdateProps) {
-  let success = false
-  if (isWebGPUBackend(backend) && tfBackend === "webgpu") {
-    let newGpuBuffer: GPUBuffer | undefined
-    try {
-      // @ts-expect-error type not compatible with tensor container
-      newGpuBuffer = tf.tidy(() => normalized.dataToGPU().buffer) as GPUBuffer | undefined
-    } catch {
-      return false // data not on GPU (e.g. small tensors forwarded to CPU), use CPU fallback
-    }
-    const existingGpuBuffer = backend.get(layer.page.attribute)?.buffer
-    if (newGpuBuffer && existingGpuBuffer) {
-      if (isDebug()) console.log("copy GPU buffer")
-      const commandEncoder = backend.device.createCommandEncoder()
-      // buffer is shared with other layers: never write beyond this layer's slot
-      const size = Math.min(newGpuBuffer.size, layer.numNeurons * 4)
-      // args: from, sourceOffset, to, destinationOffset, size
-      commandEncoder.copyBufferToBuffer(
-        newGpuBuffer,
-        0,
-        existingGpuBuffer,
-        layer.bufferOffset * 4,
-        size,
-      )
-
-      const commands = commandEncoder.finish()
-      backend.device.queue.submit([commands])
-      success = true
-    } else {
-      console.warn("WebGPU buffer update: Coulnd't match buffers")
-    }
-  }
-  return success
-}
-
-interface CPUUpdateProps {
-  normalized: tf.Tensor<tf.Rank>
-  layer: NeuronLayer
-}
-
-async function fallbackCPUUpdate({ normalized, layer }: CPUUpdateProps) {
-  if (isDebug()) console.log("using fallback")
-  const data = (await normalized.data()) as Float32Array
-  getLayerValues(layer).set(data)
-  // storage buffer updated via CPU (only this layer's range of the shared buffer)
-  const { attribute } = layer.page
-  attribute.addUpdateRange(layer.bufferOffset, data.length)
-  attribute.needsUpdate = true
-  for (const meshRef of layer.meshRefs) {
-    const userData = meshRef.current?.userData as UserData | undefined
-    if (!userData?.instancedActivations) continue
-    userData.instancedActivations.needsUpdate = true // instanced buffer updated via CPU
-  }
-  return data
 }

@@ -1,6 +1,7 @@
 import * as tf from "@tensorflow/tfjs"
 import * as THREE from "three/webgpu"
-import { normalizeSequence } from "@/data/utils"
+import { normalize, normalizeSequence } from "@/data/utils"
+import { uploadActivations } from "@/model/upload-activations"
 import { RMSNormalization } from "@/model/layers/rms-normalization"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
 import { SceneActivations } from "@/model/scene-activations"
@@ -69,9 +70,38 @@ async function readBuffer(device: GPUDevice, source: GPUBuffer) {
   return values
 }
 
+type Check = (name: string, ok: boolean, info?: string) => void
+
+// the normalized values of a layer are copied into its slot of the shared buffer, only there
+async function checkGpuCopy(backend: TypedWebGPUBackend, check: Check) {
+  const [bufferOffset, numNeurons] = [400, 500]
+  const page = new ActivationsPage(1000, "check_copy", "activations")
+  page.createGpuBuffer(backend)
+  const buffer = backend.get(page.attribute)!.buffer!
+  backend.device.queue.writeBuffer(buffer, 0, new Float32Array(page.size).fill(7))
+  const layer = { page, bufferOffset, numNeurons, meshRefs: [] } as unknown as NeuronLayer
+  const normalized = tf.tidy(() => normalize(tf.randomNormal([1, numNeurons])))
+
+  const { numTensors } = tf.memory()
+  const downloaded = await uploadActivations({ backend, normalized, layer })
+  check("no download", !downloaded)
+  check("no tensors left", tf.memory().numTensors === numTensors)
+  const values = await readBuffer(backend.device, buffer)
+  const expected = new Float32Array(page.size).fill(7)
+  expected.set((await normalized.data()) as Float32Array, bufferOffset)
+  const isSame = (start: number, end?: number) =>
+    values.subarray(start, end).every((v, i) => v === expected[start + i])
+  const slotEnd = bufferOffset + numNeurons
+  check("values in the slot of the layer", isSame(bufferOffset, slotEnd))
+  check("other layers untouched", isSame(0, bufferOffset) && isSame(slotEnd))
+
+  normalized.dispose()
+  page.dispose()
+}
+
 export async function runSceneChecks(log: Log) {
   const result = { passed: 0, failed: [] as string[] }
-  const check = (name: string, ok: boolean, info = "") => {
+  const check: Check = (name, ok, info = "") => {
     if (ok) result.passed++
     else result.failed.push(name)
     log(`  ${ok ? "ok  " : "FAIL"} ${name}${info && `: ${info}`}`)
@@ -95,6 +125,9 @@ export async function runSceneChecks(log: Log) {
   check("no JS array", page.attribute.array.length === 0)
   page.dispose()
   check("dispose", !backend.get(page.attribute)?.buffer)
+
+  log("[uploadActivations]")
+  await checkGpuCopy(backend, check)
 
   log("[SceneActivations]")
   const model = createDecoder()
