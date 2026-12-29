@@ -51,13 +51,11 @@ describe("search_files", () => {
     await expect(search(" ")).rejects.toThrow("query is missing")
   })
 
-  it("limits the matches", async () => {
+  it("limits the lines per file", async () => {
     files.write("0.txt", "foo\n".repeat(8))
-    expect((await search("foo")).at(-1)).toBe("0.txt: 3 more lines")
-    for (let i = 1; i < 100; i++) files.write(`${i}.txt`, "foo")
     const lines = await search("foo")
-    expect(lines).toHaveLength(31)
-    expect(lines.at(-1)).toContain("there are more matches")
+    expect(lines).toHaveLength(6)
+    expect(lines.at(-1)).toBe("0.txt: 3 more lines")
   })
 
   it("tells about files that can't be read", async () => {
@@ -68,10 +66,22 @@ describe("search_files", () => {
     expect(second).toContain("1 files could not be searched")
   })
 
-  it("tells if there are more matching paths", async () => {
-    for (let i = 0; i < 7; i++) files.write(`${i}.test.ts`, "")
-    const lines = await search(".test.ts")
-    expect(lines).toHaveLength(6)
-    expect(lines.at(-1)).toBe("(2 more matching paths, use list_files with a pattern)")
+  it("lists the files instead if the lines don't fit", async () => {
+    files.write("foo.ts", "foo")
+    files.write("src/a.ts", "foo\nfoo\n")
+    files.write("bar.ts", "bar")
+    for (let i = 0; i < 40; i++) files.write(`${i}.txt`, "foo")
+    const lines = await search("foo")
+    expect(lines).toHaveLength(43)
+    expect(lines.slice(0, 3)).toEqual([
+      "(too many matching lines, these are the files, use a path to see their lines:)",
+      "foo.ts (path, 1 line)", // paths first
+      "0.txt (1 line)",
+    ])
+    expect(lines.at(-1)).toBe("src/a.ts (2 lines)")
+    for (let i = 40; i < 110; i++) files.write(`${i}.txt`, "foo")
+    const moreLines = await search("foo")
+    expect(moreLines).toHaveLength(102)
+    expect(moreLines.at(-1)).toBe("(12 more files, use a path or a longer query)")
   })
 })

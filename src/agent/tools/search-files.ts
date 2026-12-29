@@ -5,6 +5,7 @@ import type { BuiltInTool } from "./types"
 // the context of the model is small
 const MAX_MATCHES = 30
 const MAX_MATCHES_PER_FILE = 5
+const MAX_FILES = 100 // when the lines don't fit, their lines are short
 const MAX_LINE_CHARS = 160
 const MAX_WORD_FILES = 8 // see searchWords
 const MAX_WORD_LINES = 2 // per file
@@ -20,7 +21,7 @@ const BATCH_SIZE = 32 // files that are read at the same time
 export const searchFiles: BuiltInTool = {
   name: "search_files",
   description:
-    "Find text in all files and their paths, ignores case. Use it first to find where something is or happens, before reading files. Returns the matching lines with their offset for read_file",
+    "Find text in all files and their paths, ignores case. Use it first to find where something is or happens, before reading files. Returns the matching lines with their offset for read_file, or the files if there are too many",
   needsLargeContext: true,
   parameters: {
     type: "object",
@@ -39,29 +40,52 @@ export const searchFiles: BuiltInTool = {
     const paths = getPaths(path)
     const pattern = new RegExp(RegExp.escape(text), "i")
 
-    const matchingPaths = paths.filter((p) => pattern.test(p))
-    const lines = matchingPaths.slice(0, MAX_MATCHES_PER_FILE)
-    const morePaths = matchingPaths.length - lines.length
+    const matches: FileMatch[] = []
     let unreadable = 0
-    let isCut = false
     for await (const batch of readBatches(paths, signal)) {
       for (const { path: filePath, content } of batch) {
         if (content === undefined) unreadable++
-        else lines.push(...findMatches(filePath, content, pattern))
+        const isPath = pattern.test(filePath)
+        const { count, lines } = findMatches(filePath, content ?? "", pattern)
+        if (isPath || count) matches.push({ path: filePath, isPath, count, lines })
       }
-      isCut = lines.length > MAX_MATCHES
-      if (isCut) break
     }
-    if (!lines.length) lines.push(...(await searchWords(text, paths, signal)))
+    const lines = matches.length ? formatMatches(matches) : await searchWords(text, paths, signal)
 
     const notes = [
       !lines.length && "no matches",
-      morePaths > 0 && `${morePaths} more matching paths, use list_files with a pattern`,
-      isCut && "there are more matches, use a longer query or a path",
       unreadable && `${unreadable} files could not be searched (binary, too large or not readable)`,
     ].filter(Boolean)
-    return [...lines.slice(0, MAX_MATCHES), ...notes.map((note) => `(${note})`)].join("\n")
+    return [...lines, ...notes.map((note) => `(${note})`)].join("\n")
   },
+}
+
+interface FileMatch {
+  path: string
+  isPath: boolean // the path has the query
+  count: number // of matching lines
+  lines: string[] // the first ones, see MAX_MATCHES_PER_FILE
+}
+
+const byPath = (a: FileMatch, b: FileMatch) => Number(b.isPath) - Number(a.isPath)
+
+// All lines or only the files, not a mix: small models (LFM3) don't use an option for it and
+// miss parts of a mixed list. In the order of the paths, others confuse them too
+function formatMatches(matches: FileMatch[]) {
+  const sorted = matches.toSorted(byPath)
+  const lines = sorted.flatMap((match) => [...(match.isPath ? [match.path] : []), ...match.lines])
+  if (lines.length <= MAX_MATCHES) return lines
+
+  const fileLines = sorted.slice(0, MAX_FILES).map(({ path, isPath, count }) => {
+    const info = [isPath && "path", count > 0 && `${count} ${count === 1 ? "line" : "lines"}`]
+    return `${path} (${info.filter(Boolean).join(", ")})`
+  })
+  const more = sorted.length - fileLines.length
+  return [
+    "(too many matching lines, these are the files, use a path to see their lines:)",
+    ...fileLines,
+    ...(more > 0 ? [`(${more} more files, use a path or a longer query)`] : []),
+  ]
 }
 
 async function* readBatches(paths: string[], signal?: AbortSignal) {
@@ -145,7 +169,7 @@ function getPaths(path: unknown) {
 }
 
 function findMatches(path: string, content: string, pattern: RegExp) {
-  if (!pattern.test(content)) return [] // most files
+  if (!pattern.test(content)) return { count: 0, lines: [] } // most files
   const matches: string[] = []
   let count = 0
   let offset = 0
@@ -158,7 +182,7 @@ function findMatches(path: string, content: string, pattern: RegExp) {
   if (count > MAX_MATCHES_PER_FILE) {
     matches.push(`${path}: ${count - MAX_MATCHES_PER_FILE} more lines`)
   }
-  return matches
+  return { count, lines: matches }
 }
 
 function formatMatch(path: string, lineIdx: number, offset: number, line: string, pattern: RegExp) {
