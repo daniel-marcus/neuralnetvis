@@ -3,8 +3,8 @@ import { loadPretrained, type LoadOptions } from "./load-pretrained"
 import type * as tf from "@tensorflow/tfjs"
 import type { ModelDef } from "./models"
 
-// Large models (unloadOnClose) are only once in memory: the scene and the chat borrow the same one. It's disposed as
-// soon as nobody uses it, except while it's kept: between two views, the first one has already given it back
+// Models with isShared are only once in memory: the scene and the chat borrow the same one. It's disposed as soon as
+// nobody uses it, except while it's kept: between two views, the first one has already given it back
 
 interface SharedModel {
   users: number // incl. the ones that wait for it
@@ -17,7 +17,7 @@ interface SharedModel {
 }
 
 const sharedModels = new Map<string, SharedModel>()
-let isKept = false
+let keptKey: string | undefined
 
 export const hasSharedModel = ({ key }: ModelDef) => sharedModels.has(key)
 
@@ -27,7 +27,7 @@ export async function borrowModel(
   options: LoadOptions = {},
   load = loadPretrained,
 ) {
-  if (!modelDef.unloadOnClose) return load(modelDef, options)
+  if (!modelDef.isShared) return load(modelDef, options)
   const { signal } = options
   signal?.throwIfAborted()
   const { key } = modelDef
@@ -89,7 +89,7 @@ function release(key: string, shared: SharedModel) {
 }
 
 function disposeUnused(key: string, shared: SharedModel) {
-  if (shared.users > 0 || (shared.model && isKept)) return
+  if (shared.users > 0 || (shared.model && key === keptKey)) return
   if (sharedModels.get(key) !== shared) return // failed or already disposed
   sharedModels.delete(key)
   if (shared.model) dispose(shared.model)
@@ -115,8 +115,8 @@ export function returnModel(model: tf.LayersModel) {
   if (!returnSharedModel(model)) dispose(model)
 }
 
-// true: a loaded model stays in memory without users
-export function keepSharedModels(keep: boolean) {
-  isKept = keep
-  if (!keep) for (const [key, shared] of sharedModels) disposeUnused(key, shared)
+// This model stays in memory without users, as soon as it's loaded. Only one: the previous one is not kept anymore
+export function keepSharedModel(key?: string) {
+  keptKey = key
+  for (const [k, shared] of sharedModels) disposeUnused(k, shared)
 }

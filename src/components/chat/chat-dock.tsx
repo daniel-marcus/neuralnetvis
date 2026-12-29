@@ -19,8 +19,8 @@ import { getMenu, Hint, runCommand, type Navigation } from "./commands"
 import { DropZone } from "./drop-zone"
 import { getMentionMenu } from "./mention-menu"
 import { loadModel, sendMessage, stop } from "./session"
-import { SPLIT_URL, useIsSplit } from "./split"
-import { canThink, getBrowserModel, getChatOptions } from "@/store/chat"
+import { getSplitUrl, useIsSplit } from "./split"
+import { canThink, getBrowserModel, getChatOptions, type BrowserModel } from "@/store/chat"
 
 const MENU_ID = "chat-menu"
 
@@ -62,7 +62,8 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
 
   const isSplit = useIsSplit()
   const exit = () => router.push(TERMINAL_PATH)
-  const toggleSplit = () => router.push(isSplit ? CHAT_PATH : SPLIT_URL)
+  const toggleSplit = (current: BrowserModel) =>
+    router.push((!isSplit && getSplitUrl(current)) || CHAT_PATH)
   const navigation = { exit, toggleSplit }
 
   const onChange = (value: string, isTyped: boolean) => {

@@ -42,6 +42,7 @@ function useModelCreate(ds?: Dataset) {
   const setLoadWeights = useSceneStore((s) => s.setLoadWeights)
   const configs = useSceneStore((s) => s.layerConfigs)
   const unloadOnClose = !!ds?.model?.unloadOnClose
+  const isShared = !!ds?.model?.isShared
   const isClosed = useSceneStore((s) => !s.isActive) && unloadOnClose // other models: the same as if open
   const previewDsKey = useRef<string>(undefined) // the last created model is the preview of this dataset
   const lastLoading = useRef<AbortController>(undefined)
@@ -54,8 +55,8 @@ function useModelCreate(ds?: Dataset) {
         if (!isClosed) return
       }
       // closed or opened again in the meantime. Other models continue: the effect also runs again for updated
-      // metadata (skipModelCreate)
-      if (unloadOnClose) lastLoading.current?.abort()
+      // metadata (skipModelCreate). Shared models: each run borrows the model, only one may give it to the scene
+      if (unloadOnClose || isShared) lastLoading.current?.abort()
       if (isClosed && shouldLoadWeights) return setLoadWeights(false) // runs again
 
       if (ds.model && !configs) {
@@ -99,11 +100,12 @@ function useModelCreate(ds?: Dataset) {
     shouldLoadWeights,
     store,
     unloadOnClose,
+    isShared,
     isClosed,
   ])
   useEffect(() => {
-    if (unloadOnClose) return () => lastLoading.current?.abort()
-  }, [unloadOnClose])
+    if (unloadOnClose || isShared) return () => lastLoading.current?.abort()
+  }, [unloadOnClose, isShared])
   return model
 }
 

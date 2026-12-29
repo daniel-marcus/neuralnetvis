@@ -2,6 +2,7 @@ import * as tf from "@tensorflow/tfjs"
 import * as THREE from "three/webgpu"
 import { BrowserBackend } from "@/agent/backends/browser"
 import { loadCodec } from "@/agent/backends/codec"
+import { lfm2Format } from "@/agent/backends/lfm2-template"
 import { lfm3Format } from "@/agent/backends/lfm3-template"
 import { TfjsTokenModel } from "@/agent/backends/tfjs"
 import { loadPretrained } from "@/model/load-pretrained"
@@ -13,9 +14,10 @@ import { isWebGPUBackend } from "@/utils/webgpu"
 import { createLayers } from "./scene-checks"
 import type { Log } from "./checks"
 
-// tokens per second of LFM3-1.7B with the real weights and the backend of the chat (without its UI):
+// tokens per second of LFM3-1.7B (or LFM2.5-350M) with the real weights and the backend of the chat (without its UI):
 // pnpm test:webgpu chat (the current MATVEC_CONFIG)
 // pnpm test:webgpu chat tap (without and with writing all layers into the buffers of the scene, not rendered)
+// pnpm test:webgpu chat tap lfm2.5
 // pnpm test:webgpu chat 8/1/128 8/4/128 (compares configs: threadsPerRow/rowsPerThread/threads)
 
 const HUGGING_FACE = "https://huggingface.co/"
@@ -23,7 +25,16 @@ const PROMPT = "Explain in detail how a transformer language model generates tex
 const NUM_TOKENS = 256
 const NUM_ROUNDS = 6
 
-export const isConfigArg = (arg: string) => /^\d+\/\d+\/\d+$/.test(arg)
+const LFM2 = {
+  key: "lfm2.5-350m",
+  options: { name: "LFM2.5-350M", format: lfm2Format, contextLength: 2048 },
+} as const
+const LFM3 = {
+  key: "lfm3-1.7b",
+  options: { name: "LFM3-1.7B", format: lfm3Format, contextLength: 32768 },
+} as const
+
+const isConfigArg = (arg: string) => /^\d+\/\d+\/\d+$/.test(arg)
 
 const formatConfig = (c: MatVecConfig) => `${c.threadsPerRow}/${c.rowsPerThread}/${c.threads}`
 
@@ -54,14 +65,13 @@ async function createTap(model: tf.LayersModel) {
   return new SceneTap(model, createLayers(model), renderer.backend)
 }
 
-async function loadModel() {
+async function loadModel({ key, options }: typeof LFM2 | typeof LFM3) {
   const restore = useLocalModelFiles()
   try {
-    const modelDef = getModelDef("lfm3-1.7b")!
+    const modelDef = getModelDef(key)!
     const codec = await loadCodec(fetchTokenizer(modelDef))
     const layersModel = await loadPretrained(modelDef)
     const model = new TfjsTokenModel(layersModel)
-    const options = { name: "LFM3-1.7B", format: lfm3Format, contextLength: 32768 }
     return { layersModel, model, backend: new BrowserBackend(model, codec, options) }
   } finally {
     restore()
@@ -74,13 +84,17 @@ const median = (values: number[]) => {
   return (sorted[Math.ceil(half) - 1] + sorted[Math.floor(half)]) / 2
 }
 
-export async function measureChat(log: Log, configArgs: string[], withTap = false) {
+export async function measureChat(log: Log, parts: string[]) {
+  const configArgs = parts.filter(isConfigArg)
+  const withTap = parts.includes("tap")
+  const modelInfo = parts.includes("lfm2.5") ? LFM2 : LFM3
+  log(`[speed: answers of ${modelInfo.options.name} in the chat]`)
   const current = { ...MATVEC_CONFIG }
   const matVecConfigs = configArgs.length ? configArgs.map(parseConfig) : [current]
   const configs = matVecConfigs.flatMap((config) =>
     (withTap ? [false, true] : [false]).map((isTapped) => ({ config, isTapped })),
   )
-  const { layersModel, model, backend } = await loadModel()
+  const { layersModel, model, backend } = await loadModel(modelInfo)
   const tap = withTap ? await createTap(layersModel) : undefined
 
   const answer = async ({ config, isTapped }: (typeof configs)[number], maxTokens: number) => {

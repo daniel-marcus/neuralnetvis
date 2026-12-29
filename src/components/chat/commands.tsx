@@ -6,7 +6,13 @@ import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { getErrorMessage } from "@/utils/error"
 import { formatBytes } from "@/utils/helpers"
-import { BROWSER_MODELS, canThink, getBrowserModel, getChatOptions } from "@/store/chat"
+import {
+  BROWSER_MODELS,
+  canThink,
+  getBrowserModel,
+  getChatOptions,
+  type BrowserModel,
+} from "@/store/chat"
 import { getActiveTools, isToolActive } from "./active-tools"
 import { DownloadAllLink, DownloadLink } from "./download-link"
 import { enableOllama, selectModel } from "./session"
@@ -21,7 +27,7 @@ export const Hint = ({ children }: { children: ReactNode }) => (
 
 export interface Navigation {
   exit: () => void // to the terminal
-  toggleSplit: () => void
+  toggleSplit: (model: BrowserModel) => void // the current one
 }
 
 interface Command {
@@ -270,8 +276,13 @@ const commands: Record<string, Command> = {
   },
   "/split": {
     usage: "/split",
-    description: "show or hide what LFM3 computes, next to the chat",
-    run: (_arg, { toggleSplit }) => toggleSplit(),
+    description: "show or hide what the model computes, next to the chat",
+    run: (_arg, { toggleSplit }) => {
+      const { modelName, notify } = getChat()
+      const model = getBrowserModel(modelName)
+      if (!model) return notify(`only for models in your browser, not for ${modelName}`)
+      toggleSplit(model)
+    },
   },
   "/exit": {
     usage: "/exit",

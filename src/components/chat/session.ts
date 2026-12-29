@@ -45,9 +45,7 @@ interface Session {
   backend?: ChatBackend
 }
 
-const SCENE_MODEL = getBrowserModel("LFM3-1.7B")!
-
-let isInSplit = false
+let splitModel: BrowserModel | undefined // of the split view, if it's open
 let sceneTap: { model: tf.LayersModel; tap: TokenModelTap } | undefined
 let session: Session | undefined
 
@@ -58,11 +56,11 @@ const FORMATS: Record<BrowserModelKey, ChatFormat> = {
   "lfm3-1.7b": lfm3Format,
 }
 
-// Loads the model, if it doesn't have to be downloaded first. isSplit: next to the scene, with the same model.
+// Loads the model, if it doesn't have to be downloaded first. sceneModel: next to its scene, with the same model.
 // An open session with this model continues, also during an answer
-export async function openSession(isSplit = false) {
-  isInSplit = isSplit
-  const modelName = isSplit ? SCENE_MODEL.name : readSelectedModel()
+export async function openSession(sceneModel?: BrowserModel) {
+  splitModel = sceneModel
+  const modelName = sceneModel?.name ?? readSelectedModel()
   if (session?.modelName === modelName) return
   closeSession()
   const { update, note, items, modelName: prevName } = getChat()
@@ -83,6 +81,7 @@ export async function openSession(isSplit = false) {
 
 // shows the computed layers in the scene, also during an answer
 export function setSceneTap(model: tf.LayersModel, tap?: TokenModelTap) {
+  if (!tap && sceneTap?.model !== model) return // another scene has already replaced it
   sceneTap = tap && { model, tap }
   updateTap()
 }
@@ -112,7 +111,7 @@ async function showConversation() {
 // for this and the next sessions, the conversation continues
 export async function selectModel(name: string) {
   if (!session) return // the chat was closed in the meantime
-  if (isInSplit) return getChat().notify("the split view has only the model of the scene")
+  if (splitModel) return getChat().notify("the split view has only the model of the scene")
   closeSession()
   writeStorage(STORAGE_KEY, name)
   selectedModel = name
@@ -158,7 +157,7 @@ export async function loadModel() {
   const loading = new AbortController()
   current.loading = loading
   update({ model: { status: "loading" } })
-  if (isInSplit && (prevState.status === "confirm" || prevState.status === "error")) loadScene()
+  if (splitModel && (prevState.status === "confirm" || prevState.status === "error")) loadScene()
   try {
     const browserModel = getBrowserModel(modelName)
     if (!browserModel) {
@@ -179,7 +178,7 @@ export async function loadModel() {
     )
     if (loading.signal.aborted) return disposeModel(loaded)
     Object.assign(current, loaded)
-    if (isInSplit) selectedModel = modelName // also for /chat, until the page is reloaded
+    if (splitModel) selectedModel = modelName // also for /chat, until the page is reloaded
     updateTap()
     update({ model: { status: "ready" } })
   } catch (e) {

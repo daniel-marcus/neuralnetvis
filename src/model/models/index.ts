@@ -10,6 +10,7 @@ export interface ModelDef {
   // too large for the previews in the tiles: weights and tokenizer are loaded only while the scene is open (even if they
   // are cached) and freed when it is closed
   unloadOnClose?: boolean
+  isShared?: boolean // also used by the chat: scene and chat use the same instance, see shared-model.ts
   // weights from a safetensors file (e.g. Hugging Face) instead of the weight files in model.json
   // is4Bit: MLX checkpoint with 4-bit weights, they stay 4-bit on the GPU with WebGPU, see model/packed
   // needsWebGPU: too large for the float32 fallback of 4-bit weights
@@ -124,6 +125,7 @@ const models = defineModels({
     version: "2.0", // 4-bit (1.0: BF16)
     sourceUrl: "https://huggingface.co/LiquidAI/LFM2.5-350M-MLX-4bit",
     lazyLoadWeights: true,
+    isShared: true,
     safetensors: {
       url: "https://huggingface.co/LiquidAI/LFM2.5-350M-MLX-4bit/resolve/f6cb4e006bb7a2d8a6afa14ec0a53e0586f65a5b/model.safetensors",
       mapper: "lfm2",
@@ -138,6 +140,7 @@ const models = defineModels({
     sourceUrl: "https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit",
     lazyLoadWeights: true,
     unloadOnClose: true,
+    isShared: true,
     safetensors: {
       url: "https://huggingface.co/LiquidAI/LFM3-1.7B-MLX-4bit/resolve/91f34088d6946482cbcae11b85d4657093618c34/model.safetensors",
       mapper: "lfm2",

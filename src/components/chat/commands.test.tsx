@@ -202,6 +202,19 @@ describe("/thinking", () => {
   })
 })
 
+describe("/split", () => {
+  test("opens the scene of the current model, not for Ollama", () => {
+    const toggleSplit = vi.fn()
+    update({ modelName: "LFM2.5-350M" })
+    runCommand("/split", { ...navigation, toggleSplit })
+    expect(toggleSplit).toHaveBeenCalledWith(expect.objectContaining({ key: "lfm2.5-350m" }))
+    update({ modelName: "qwen3:4b" })
+    runCommand("/split", { ...navigation, toggleSplit })
+    expect(toggleSplit).toHaveBeenCalledTimes(1)
+    expect(getNotice()).toEqual(["only for models in your browser, not for qwen3:4b"])
+  })
+})
+
 describe("/mount", () => {
   afterEach(() => vi.unstubAllGlobals())
 

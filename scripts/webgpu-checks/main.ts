@@ -7,7 +7,7 @@ import { enableShaderF16 } from "@/model/packed/shader-f16"
 import { runChecks, measureSpeed } from "./checks"
 import { runSceneChecks } from "./scene-checks"
 import { runSamplerChecks } from "./sampler-checks"
-import { isConfigArg, measureChat } from "./chat-speed"
+import { measureChat } from "./chat-speed"
 import { measureMatVec, sweepMatVec } from "./matvec-speed"
 import { measurePrefill, profilePrefill } from "./prefill-speed"
 
@@ -56,8 +56,7 @@ async function run(parts = ["checks", "scene", "sampler", "speed"]) {
     await sweepMatVec(log)
   }
   if (parts.includes("chat")) {
-    log("[speed: answers of LFM3-1.7B in the chat]")
-    await measureChat(log, parts.filter(isConfigArg), parts.includes("tap"))
+    await measureChat(log, parts)
   }
   if (parts.includes("prefill")) {
     log("[speed: LFM3-1.7B reads a prompt]")

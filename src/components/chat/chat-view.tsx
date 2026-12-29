@@ -5,24 +5,24 @@ import { Hint } from "./commands"
 import { ChatDock } from "./chat-dock"
 import { closeSession, openSession } from "./session"
 import { TurnView } from "./turn-view"
-import { getBrowserModel, type ChatItem } from "@/store/chat"
+import { getBrowserModel, type BrowserModel, type ChatItem } from "@/store/chat"
 import type { ChatResult } from "@/agent/types"
 
 // the conversation, with everything else in the dock below
-// isSplit: next to the scene, with the same model
-export function ChatView({ isSplit = false }) {
+// splitModel: next to the scene of this model
+export function ChatView({ splitModel }: { splitModel?: BrowserModel }) {
   const items = useGlobalStore((s) => s.chat.items)
   const showTraces = useGlobalStore((s) => s.chat.showTraces)
   const modelName = useGlobalStore((s) => s.chat.modelName)
   const inputRef = useRef<HTMLDivElement>(null)
   const { scrollRef, scrollToBottom, onScroll } = useAutoScroll()
-  useSession(isSplit)
+  useSession(splitModel)
   return (
     <Screen
       scrollRef={scrollRef}
       inputRef={inputRef}
       onScroll={onScroll}
-      className={isSplit ? "right-[calc(100%-var(--split))]!" : undefined}
+      className={splitModel ? "right-[calc(100%-var(--split))]!" : undefined}
       footer={<ChatDock inputRef={inputRef} onSubmitted={scrollToBottom} />}
     >
       <div>
@@ -56,10 +56,10 @@ function withPreviousResults(items: ChatItem[]) {
 }
 
 // the model is only in memory while the chat is open: a scene needs the GPU memory for its own
-function useSession(isSplit: boolean) {
+function useSession(splitModel?: BrowserModel) {
   const backendReady = useGlobalStore((s) => s.backendReady)
   useEffect(() => {
-    if (backendReady) void openSession(isSplit)
-  }, [backendReady, isSplit])
+    if (backendReady) void openSession(splitModel)
+  }, [backendReady, splitModel])
   useEffect(() => closeSession, []) // not when the view changes
 }

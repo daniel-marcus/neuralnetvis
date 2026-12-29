@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as tf from "@tensorflow/tfjs"
 import { getModelDef } from "./models"
-import { borrowModel, hasSharedModel, keepSharedModels, returnModel } from "./shared-model"
+import { borrowModel, hasSharedModel, keepSharedModel, returnModel } from "./shared-model"
 import type { LoadOptions } from "./load-pretrained"
 
 const modelDef = getModelDef("lfm3-1.7b")!
+const otherDef = getModelDef("lfm2.5-350m")!
 
 function createLoader() {
   const loads: { options: LoadOptions; finish: () => tf.LayersModel; fail: () => void }[] = []
@@ -25,7 +26,7 @@ function createLoader() {
 }
 
 describe("borrowModel", () => {
-  afterEach(() => keepSharedModels(false))
+  afterEach(() => keepSharedModel())
 
   it("loads the model once and disposes it after the last user", async () => {
     const { load, loads } = createLoader()
@@ -44,15 +45,27 @@ describe("borrowModel", () => {
 
   it("keeps an unused model until it's not needed anymore", async () => {
     const { load, loads } = createLoader()
-    keepSharedModels(true)
+    keepSharedModel(modelDef.key)
     const borrowed = borrowModel(modelDef, {}, load)
     const model = loads[0].finish()
     returnModel(await borrowed)
     expect(model.dispose).not.toHaveBeenCalled()
     expect(await borrowModel(modelDef, {}, load)).toBe(model)
-    keepSharedModels(false)
+    keepSharedModel()
     expect(model.dispose).not.toHaveBeenCalled()
     returnModel(model)
+    expect(model.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps only one model", async () => {
+    const { load, loads } = createLoader()
+    keepSharedModel(modelDef.key)
+    const both = [borrowModel(modelDef, {}, load), borrowModel(otherDef, {}, load)]
+    const [model, other] = loads.map(({ finish }) => finish())
+    for (const m of await Promise.all(both)) returnModel(m)
+    expect(model.dispose).not.toHaveBeenCalled()
+    expect(other.dispose).toHaveBeenCalledTimes(1)
+    keepSharedModel(otherDef.key)
     expect(model.dispose).toHaveBeenCalledTimes(1)
   })
 
