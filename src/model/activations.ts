@@ -185,7 +185,7 @@ interface GetActivationsOptions {
   incremental?: Incremental // nextToken: only the new positions
 }
 
-async function getActivations(
+export async function getActivations(
   backend: Backend,
   model: tf.LayersModel,
   requestedLayers: NeuronLayer[],
@@ -338,7 +338,7 @@ interface NormalizeForLayerProps {
   numPositions?: number // token models: the text's positions (without padding), see normalizeSequence
 }
 
-function normalizeForLayer({
+export function normalizeForLayer({
   actTensor,
   layer,
   isRegression,
