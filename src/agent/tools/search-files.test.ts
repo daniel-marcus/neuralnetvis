@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { files } from "../files"
 import { readFile } from "./files"
 import { searchFiles } from "./search-files"
 
 beforeEach(() => files.clear()) // shared by all test files
+afterEach(() => files.clear()) // a mounted folder would make tools of other test files ask for network access
 
 const search = async (query: unknown, path?: string) =>
   String(await searchFiles.run({ query, path })).split("\n")

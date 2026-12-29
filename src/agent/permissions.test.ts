@@ -21,6 +21,9 @@ beforeEach(() => {
 afterEach(() => {
   onQuestion(undefined)
   vi.unstubAllGlobals()
+  // files of the user would make tools of other test files ask for network access
+  files.clear()
+  resetPermissions()
 })
 
 function answerWith(answer: string) {
