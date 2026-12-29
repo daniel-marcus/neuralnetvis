@@ -4,6 +4,7 @@ import { normalize, normalizeSequence } from "@/data/utils"
 import { uploadActivations } from "@/model/upload-activations"
 import { RMSNormalization } from "@/model/layers/rms-normalization"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
+import { createActivationSource } from "@/model/activation-source"
 import { SceneActivations } from "@/model/scene-activations"
 import { ActivationsPage } from "@/neuron-layers/activations-page"
 import { isWebGPUBackend, type TypedWebGPUBackend } from "@/utils/webgpu"
@@ -97,6 +98,49 @@ async function checkGpuCopy(backend: TypedWebGPUBackend, check: Check) {
 
   normalized.dispose()
   page.dispose()
+}
+
+// as used by ActivationUpdater: writes the hidden layers with SceneActivations and returns the output layer
+async function checkSceneSource(
+  model: tf.LayersModel,
+  hidden: NeuronLayer[],
+  backend: TypedWebGPUBackend,
+  check: Check,
+) {
+  const index = model.layers.length - 1
+  const outputLayer = { layerPos: "output", index, tfLayer: model.layers[index] } as NeuronLayer
+  const layers = [...hidden, outputLayer]
+  const source = createActivationSource({ model, layers, backend, isNextToken: true })
+  check("source: all layers at once", source.updatesAllLayers)
+  const seqPos = 69 // more than a chunk
+  const X = Array.from({ length: SEQ_LEN }, (_, i) => (i <= seqPos ? (i * 3 + 1) % VOCAB : 0))
+  const sample = { index: 0, X, xTensor: tf.tensor2d([X], [1, SEQ_LEN], "int32") }
+
+  const aborted = await source.compute(sample, layers, { seqPos, shouldAbort: () => true })
+  check("source: aborted", aborted === undefined)
+  const computed = await source.compute(sample, layers, { seqPos })
+  check(
+    "source: only the output layer",
+    computed?.length === 1 && computed[0].layer === outputLayer,
+  )
+  const { tensor } = computed![0]
+  const diff = tf.tidy(() => {
+    const expected = (model.predict(sample.xTensor) as tf.Tensor).slice([0, seqPos], [1, 1])
+    return tensor
+      .sub(expected.reshape([1, VOCAB]))
+      .abs()
+      .max()
+  })
+  const [maxDiff] = await diff.data()
+  check("source: prediction at the last token", maxDiff < 1e-4, `diff ${maxDiff.toExponential(1)}`)
+  tf.dispose([tensor, diff])
+
+  const { numTensors } = tf.memory()
+  const none = await source.compute(sample, hidden, { seqPos })
+  const isEmpty = none?.length === 0 && tf.memory().numTensors === numTensors
+  check("source: output not requested", isEmpty)
+  source.dispose()
+  sample.xTensor.dispose()
 }
 
 export async function runSceneChecks(log: Log) {
@@ -198,6 +242,8 @@ export async function runSceneChecks(log: Log) {
     if (name === "prompt") numTensors = tf.memory().numTensors
   }
   check("no tensors left per update", tf.memory().numTensors === numTensors)
+
+  await checkSceneSource(model, layers, backend, check)
 
   scene.dispose()
   check("disposed", (await scene.update(text)) === undefined)

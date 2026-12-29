@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import * as tf from "@tensorflow/tfjs"
 import { getActivations } from "./activations"
 import { normalizeForLayer } from "./normalize-layer"
-import { IncrementalActivations } from "./incremental-activations"
+import { createActivationSource } from "./activation-source"
 import { getSingleOutput } from "./get-layer-activations"
 import { getTokenAttribution } from "./token-attribution"
 import { MultiHeadAttention } from "./layers/multi-head-attention"
@@ -45,6 +45,9 @@ function createLayers(model: tf.LayersModel, isSeqOutput = false) {
     } as unknown as NeuronLayer
   })
 }
+
+const createSource = (model: tf.LayersModel, isNextToken = false) =>
+  createActivationSource({ model, layers: createLayers(model), backend: cpuBackend, isNextToken })
 
 const createSample = (X: number[], shape: number[], dtype?: "int32"): Sample => ({
   index: 0,
@@ -149,12 +152,13 @@ describe("getActivations", () => {
     return tf.model({ inputs: input, outputs: output })
   }
   const model = createDenseModel()
+  const source = createSource(model)
   const createDenseSample = () => createSample([1, -2, 0.5], [1, 3])
 
   it("writes the normalized values of all layers into their slots", async () => {
     const layers = createLayers(model)
     const sample = createDenseSample()
-    const result = await getActivations(cpuBackend, model, layers, sample, {})
+    const result = await getActivations(cpuBackend, model, layers, sample, { source })
     const [input, hidden, output] = predictAll(model, sample.xTensor)
     const expected = [normalize(input), normalize(hidden), output].map((t) => t.dataSync())
     for (const [i, layer] of layers.entries()) {
@@ -166,7 +170,7 @@ describe("getActivations", () => {
   it("returns the raw activations only for the output layer", async () => {
     const sample = createDenseSample()
     const layers = createLayers(model)
-    const result = await getActivations(cpuBackend, model, layers, sample, {})
+    const result = await getActivations(cpuBackend, model, layers, sample, { source })
     expect(result?.[0].activations).toBeUndefined()
     expect(result?.[1].activations).toBeUndefined()
     expectClose(result?.[2].activations, predictAll(model, sample.xTensor)[2].dataSync())
@@ -175,7 +179,9 @@ describe("getActivations", () => {
   it("leaves the other layers of the page untouched", async () => {
     const layers = createLayers(model)
     layers[0].page.getValues().fill(7)
-    const result = await getActivations(cpuBackend, model, [layers[1]], createDenseSample(), {})
+    const result = await getActivations(cpuBackend, model, [layers[1]], createDenseSample(), {
+      source,
+    })
     expect(Object.keys(result!)).toEqual(["1"])
     expect([...getLayerValues(layers[0])]).toEqual([7, 7, 7])
     expect([...getLayerValues(layers[1])]).not.toContain(7)
@@ -186,7 +192,7 @@ describe("getActivations", () => {
     const layers = createLayers(model)
     const { attribute } = layers[1].page
     const { version } = attribute
-    await getActivations(cpuBackend, model, [layers[1]], createDenseSample(), {})
+    await getActivations(cpuBackend, model, [layers[1]], createDenseSample(), { source })
     expect(attribute.updateRanges).toEqual([{ start: 3, count: 4 }])
     expect(attribute.version).toBeGreaterThan(version)
   })
@@ -199,7 +205,7 @@ describe("getActivations", () => {
     const sample = createDenseSample()
     const { numTensors } = tf.memory()
     const shouldAbort = vi.fn(() => true)
-    const result = await getActivations(cpuBackend, model, layers, sample, { shouldAbort })
+    const result = await getActivations(cpuBackend, model, layers, sample, { source, shouldAbort })
     expect(shouldAbort).toHaveBeenCalled()
     expect(result).toBeUndefined()
     expect(tf.memory().numTensors).toBe(numTensors)
@@ -209,7 +215,7 @@ describe("getActivations", () => {
     const layers = createLayers(model)
     const sample = createDenseSample()
     const { numTensors } = tf.memory()
-    await getActivations(cpuBackend, model, layers, sample, {})
+    await getActivations(cpuBackend, model, layers, sample, { source })
     expect(tf.memory().numTensors).toBe(numTensors)
     expect(sample.xTensor.isDisposed).toBe(false)
   })
@@ -234,20 +240,14 @@ describe("getActivations for token models", () => {
   }
   const model = createDecoder()
   const outputIdx = model.layers.length - 1
-  const options = { seqPos, tokenInput: { tokenizer, task: "nextToken" as const } }
-  const createIncremental = () =>
-    new IncrementalActivations(
-      model,
-      model.layers.map((l) => getSingleOutput(l)),
-    )
-
+  const source = createSource(model) // full forward passes
+  const options = { source, seqPos, tokenInput: { tokenizer, task: "nextToken" as const } }
   it("shows only the prediction at the current position", async () => {
     const layers = createLayers(model, true)
     const sample = createTokenSample()
     const result = await getActivations(cpuBackend, model, layers, sample, options)
-    const expected = predictAll(model, sample.xTensor)
-      [outputIdx].slice([0, seqPos, 0], [1, 1, -1])
-      .dataSync()
+    const output = predictAll(model, sample.xTensor)[outputIdx]
+    const expected = output.slice([0, seqPos, 0], [1, 1, -1]).dataSync()
     expectClose(result?.[outputIdx].activations, expected)
     expectClose(getLayerValues(layers[outputIdx]), expected)
   })
@@ -262,31 +262,35 @@ describe("getActivations for token models", () => {
 
   it("gives the same result for the text if computed incrementally", async () => {
     const [fullLayers, layers] = [createLayers(model, true), createLayers(model, true)]
-    const incremental = createIncremental()
+    const incremental = createSource(model, true)
     const start: Sample = createSample([1, 4, 0, 0, 0, 0], [1, seqLen], "int32")
     const sample = createTokenSample()
     const full = await getActivations(cpuBackend, model, fullLayers, sample, options)
-    await getActivations(cpuBackend, model, layers, start, { ...options, seqPos: 1, incremental })
-    expect(incremental.countCached(tokens.slice(0, seqPos + 1))).toBe(2)
+    await getActivations(cpuBackend, model, layers, start, {
+      ...options,
+      source: incremental,
+      seqPos: 1,
+    })
     const result = await getActivations(cpuBackend, model, layers, sample, {
       ...options,
-      incremental,
+      source: incremental,
     })
     expectClose(result?.[outputIdx].activations, full![outputIdx].activations!)
     for (const i of [1, 2]) {
-      const numText = (seqPos + 1) * dim // the padding is different, see IncrementalActivations
+      const numText = (seqPos + 1) * dim // the padding isn't computed, see IncrementalActivations
       const [actual, expected] = [layers[i], fullLayers[i]].map(getLayerValues)
       expectClose(actual.subarray(0, numText), expected.subarray(0, numText))
+      expect(actual.subarray(numText).every((v) => v === 0)).toBe(true)
     }
     incremental.dispose()
   })
 
   it("keeps no tensors per incremental update", async () => {
     const layers = createLayers(model, true)
-    const incremental = createIncremental()
+    const incremental = createSource(model, true)
     const sample = createTokenSample()
     const update = () =>
-      getActivations(cpuBackend, model, layers, sample, { ...options, incremental })
+      getActivations(cpuBackend, model, layers, sample, { ...options, source: incremental })
     await update()
     const { numTensors } = tf.memory()
     incremental.reset()
@@ -311,10 +315,27 @@ describe("getActivations for token models", () => {
     const layers = createLayers(classifier)
     const sample = createTokenSample()
     await getActivations(cpuBackend, classifier, layers, sample, {
+      source: createSource(classifier),
       tokenInput: { tokenizer, task: "classification" },
     })
     const expected = getTokenAttribution(classifier, sample.xTensor, tokens, tokenizer).dataSync()
     expect(Math.max(...expected.map(Math.abs))).toBeCloseTo(1)
     expectClose(getLayerValues(layers[0]), expected)
+  })
+
+  it("falls back to full forward passes if the layers mix positions", async () => {
+    const input = tf.input({ shape: [seqLen], dtype: "int32" })
+    const embedded = apply(tf.layers.embedding({ inputDim: vocabSize, outputDim: dim }), input)
+    const mixed = apply(tf.layers.lstm({ units: 3, returnSequences: true }), embedded)
+    const output = apply(tf.layers.dense({ units: vocabSize, activation: "softmax" }), mixed)
+    const lstm = tf.model({ inputs: input, outputs: output })
+    const layers = createLayers(lstm, true)
+    const sample = createTokenSample()
+    const result = await getActivations(cpuBackend, lstm, layers, sample, {
+      ...options,
+      source: createSource(lstm, true),
+    })
+    const expected = predictAll(lstm, sample.xTensor)[3].slice([0, seqPos, 0], [1, 1, -1])
+    expectClose(result?.[3].activations, expected.dataSync())
   })
 })
