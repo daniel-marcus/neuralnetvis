@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import { files } from "@/agent/files"
+import { onQuestion } from "@/agent/questions"
 import { createComparison, createSummary } from "./report"
 import { runTask } from "./run-task"
 import { tasks } from "./tasks"
@@ -31,6 +33,12 @@ describe("tasks", () => {
 })
 
 describe("runTask", () => {
+  // shared by all test files: the state of a task would make their tools ask for network access
+  afterEach(() => {
+    files.clear()
+    onQuestion(undefined)
+  })
+
   const settings = { context: 4096, seed: 0, options: {}, timeoutMs: 10_000 }
   const stats = { promptTokens: 100, cachedTokens: 40, outputTokens: 10 }
 
