@@ -1,5 +1,6 @@
 import { files } from "../files"
 import { getDirectoryPrefix } from "./files"
+import { readBatches } from "./read-batches"
 import type { BuiltInTool } from "./types"
 
 // the context of the model is small
@@ -15,8 +16,6 @@ const STOP_WORDS = new Set(
     " ",
   ),
 )
-
-const BATCH_SIZE = 32 // files that are read at the same time
 
 export const searchFiles: BuiltInTool = {
   name: "search_files",
@@ -86,19 +85,6 @@ function formatMatches(matches: FileMatch[]) {
     ...fileLines,
     ...(more > 0 ? [`(${more} more files, use a path or a longer query)`] : []),
   ]
-}
-
-async function* readBatches(paths: string[], signal?: AbortSignal) {
-  for (let i = 0; i < paths.length; i += BATCH_SIZE) {
-    signal?.throwIfAborted()
-    const batch = paths.slice(i, i + BATCH_SIZE)
-    yield await Promise.all(
-      batch.map(async (path) => ({
-        path,
-        content: await files.read(path).catch(() => undefined),
-      })),
-    )
-  }
 }
 
 // Models often search for a description instead of text that is in a file. Returns the

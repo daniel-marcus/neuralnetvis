@@ -113,6 +113,7 @@ const commands: Record<string, Command> = {
             <>
               {tool.description}
               {tool.note && <Hint> ({tool.note})</Hint>}
+              {isOn && tool.isAvailable?.() === false && <Hint> ({tool.unavailableNote})</Hint>}
             </>
           ),
         }

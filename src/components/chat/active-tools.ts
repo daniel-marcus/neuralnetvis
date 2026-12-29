@@ -14,4 +14,6 @@ const hasLargeContext = (modelName: string) =>
   (getBrowserModel(modelName)?.contextLength ?? Infinity) >= LARGE_CONTEXT
 
 export const getActiveTools = (modelName: string, switches: ToolSwitches) =>
-  builtInTools.filter((tool) => isToolActive(tool, modelName, switches))
+  builtInTools.filter(
+    (tool) => isToolActive(tool, modelName, switches) && (tool.isAvailable?.() ?? true),
+  )

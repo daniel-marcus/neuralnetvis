@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import { files } from "@/agent/files"
 import { BROWSER_MODELS } from "@/store/chat"
 import { getActiveTools } from "./active-tools"
 
@@ -6,6 +7,8 @@ const [LFM2, LFM3] = BROWSER_MODELS.map((m) => m.name)
 const FILE_TOOLS = ["list_files", "search_files", "read_file", "write_file", "edit_file"]
 const getNames = (modelName: string, switches = {}) =>
   getActiveTools(modelName, switches).map((t) => t.name)
+
+afterEach(() => files.clear()) // shared by all test files
 
 describe("getActiveTools", () => {
   it("has file tools only for models with a large context by default", () => {
@@ -28,5 +31,19 @@ describe("getActiveTools", () => {
       expect(getNames(name, switches)).toContain("write_file")
       expect(getNames(name, switches)).not.toContain("run_python")
     }
+  })
+
+  it("has search_docs only with documents of the user", () => {
+    files.write("notes.txt", "of the model")
+    expect(getNames(LFM3)).not.toContain("search_docs")
+    files.clear()
+    const mount = (path: string) =>
+      files.mount({ name: "repo", files: new Map([[path, async () => ""]]) })
+    mount("a.ts")
+    expect(getNames(LFM3, { search_docs: true })).not.toContain("search_docs")
+    mount("docs/README.md")
+    expect(getNames(LFM3)).toContain("search_docs")
+    expect(getNames(LFM2)).not.toContain("search_docs")
+    expect(getNames(LFM3, { search_docs: false })).not.toContain("search_docs")
   })
 })
