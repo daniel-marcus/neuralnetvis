@@ -27,6 +27,7 @@ export function getChunkEnd(numCached: number, numTokens: number) {
 export interface TokenModelTap extends Tap {
   numPositions: number // of a long prompt, only the last ones are tapped: the others are computed at full speed
   chunkSize: number // tapped positions at once, they need the memory for all outputs
+  clear?: () => void // there is no text anymore
 }
 
 // as getChunkEnd, isTapped: the chunk is for the tap
@@ -153,6 +154,7 @@ export class TfjsTokenModel implements TokenModel {
   async replay(signal?: AbortSignal, maxTokens = Infinity) {
     const texts = (this.replayed ??= this.decoder.getTexts())
     const { text, checkpoint } = texts
+    if (!text.length) this.tap?.clear?.() // it can still show an earlier one
     if (text.length && text.length <= maxTokens && !text.includes(-1)) {
       this.decoder.reset()
       if (checkpoint && isStart(checkpoint, text)) {
@@ -172,8 +174,11 @@ export class TfjsTokenModel implements TokenModel {
     return this.decoder.countCached(tokens)
   }
 
+  // forgets the text, also in the tap. A running replay has to be aborted before
   reset() {
+    this.replayed = undefined
     this.decoder.reset()
+    this.tap?.clear?.()
   }
 
   // also disposes the model and frees its GPU memory. keepModel: it's still used elsewhere

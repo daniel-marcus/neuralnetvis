@@ -36,6 +36,10 @@ export function ChatActivations({ layers }: { layers: NeuronLayer[] }) {
         setCustomSample({ X, index: Date.now() })
       },
       onOutput: (layer, activations) => setActivations({ [layer.index]: { activations } }),
+      onClear: (outputLayer) => {
+        setCustomSample(undefined)
+        if (outputLayer) setActivations({ [outputLayer.index]: {} })
+      },
     })
     setSceneTap(model, tap)
     return () => {

@@ -103,6 +103,21 @@ export class SceneWriter {
     tf.dispose([scales, scaleValues ?? []].filter((t) => !!t))
   }
 
+  // back to an empty text. otherLayers: not written here, but shown with it (output)
+  clear(otherLayers: NeuronLayer[] = []) {
+    this.updateBuffers()
+    const { device } = this.backend
+    const encoder = device.createCommandEncoder()
+    for (const { page, bufferOffset, numNeurons } of [...this.hiddenLayers, ...otherLayers]) {
+      const buffer = this.backend.get(page.attribute)?.buffer
+      if (buffer) encoder.clearBuffer(buffer, bufferOffset * FLOAT_BYTES, numNeurons * FLOAT_BYTES)
+    }
+    this.window = new TokenWindow(this.window.size, true)
+    this.writeStartSlot()
+    device.queue.submit([encoder.finish()])
+    this.resetScales()
+  }
+
   // right before the values in the same queue: no frame in between
   private writeStartSlot() {
     const [layer] = this.hiddenLayers
@@ -137,10 +152,15 @@ export class SceneWriter {
     })
   }
 
-  dispose() {
+  private resetScales() {
     this.sums?.dispose()
     this.sums = undefined
     this.numSummed = 0
+    this.numSkipped = 0
+  }
+
+  dispose() {
+    this.resetScales()
   }
 }
 

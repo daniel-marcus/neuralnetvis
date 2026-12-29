@@ -16,7 +16,7 @@ import {
 } from "@/store/chat"
 import { getActiveTools, isToolActive } from "./active-tools"
 import { DownloadAllLink, DownloadLink } from "./download-link"
-import { enableOllama, selectModel } from "./session"
+import { enableOllama, resetSession, selectModel } from "./session"
 import type { ReactNode } from "react"
 import type { BuiltInTool } from "@/agent/tools/types"
 import type { SelectOption } from "../tui"
@@ -265,6 +265,7 @@ const commands: Record<string, Command> = {
       const { isRunning, clear, notify } = getChat()
       if (isRunning) return notify(BUSY_NOTICE)
       clear()
+      resetSession()
       resetPermissions()
       files.clear() // the new conversation doesn't know about them
     },

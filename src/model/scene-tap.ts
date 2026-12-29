@@ -13,6 +13,7 @@ interface SceneTapCallbacks {
   onWrite?: () => void // the buffers have new values
   onText?: (tokens: number[]) => void // the shown positions
   onOutput?: (layer: NeuronLayer, probs: Float32Array) => void // for the next token
+  onClear?: (outputLayer?: NeuronLayer) => void // there is no text anymore
 }
 
 /**
@@ -30,6 +31,7 @@ export class SceneTap implements TokenModelTap {
   private timeout?: ReturnType<typeof setTimeout>
   private isUpdating = false
   private lastUpdate = 0
+  private numCleared = 0
   private isDisposed = false
 
   constructor(
@@ -55,6 +57,23 @@ export class SceneTap implements TokenModelTap {
     this.scheduleUpdate()
   }
 
+  // the text is gone, e.g. a new conversation
+  clear() {
+    if (this.isDisposed) return
+    this.numCleared++ // an update that is still reading is outdated
+    this.dropUpdate()
+    this.writer.clear(this.outputLayer && [this.outputLayer])
+    this.callbacks.onClear?.(this.outputLayer)
+    this.callbacks.onWrite?.()
+  }
+
+  private dropUpdate() {
+    clearTimeout(this.timeout)
+    this.timeout = undefined
+    this.latest?.logits.dispose()
+    this.latest = undefined
+  }
+
   private scheduleUpdate() {
     if (this.timeout || this.isUpdating || this.isDisposed) return
     const delay = Math.max(this.lastUpdate + UI_INTERVAL - performance.now(), 0)
@@ -63,7 +82,7 @@ export class SceneTap implements TokenModelTap {
 
   private async updateUi() {
     this.timeout = undefined
-    const { latest, outputLayer, backend, callbacks } = this
+    const { latest, outputLayer, backend, callbacks, numCleared } = this
     if (!latest) return
     this.latest = undefined
     this.isUpdating = true
@@ -74,7 +93,7 @@ export class SceneTap implements TokenModelTap {
     try {
       if (outputLayer) await uploadActivations({ backend, normalized: probs, layer: outputLayer })
       const values = (await probs.data()) as Float32Array
-      if (this.isDisposed) return
+      if (this.isDisposed || numCleared !== this.numCleared) return
       // both at once: otherwise the text would be ahead of the predictions
       const tokens = latest.tokens.slice(start, end)
       while (tokens.at(-1) === -1) tokens.pop() // the last one can still be on the GPU
@@ -92,9 +111,7 @@ export class SceneTap implements TokenModelTap {
 
   dispose() {
     this.isDisposed = true
-    clearTimeout(this.timeout)
-    this.latest?.logits.dispose()
-    this.latest = undefined
+    this.dropUpdate()
     this.writer.dispose()
   }
 }

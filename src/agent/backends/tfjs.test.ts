@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import * as tf from "@tensorflow/tfjs"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
 import { TokenWindow } from "@/model/token-window"
@@ -84,6 +84,33 @@ describe("TfjsTokenModel", () => {
     expect(positions).toEqual(Array.from({ length: 100 }, (_, i) => numCached - 100 + i))
     expect(tokenModel.countCached(all)).toBe(numCached)
     expect(tokenModel.countCached([...prompt, (tokens[0] + 1) % vocabSize])).toBe(prompt.length)
+  })
+
+  it("clears the tap with the text, also a new tap without a text", async () => {
+    const tokenModel = new TfjsTokenModel(model)
+    await generate(tokenModel, text, 2)
+    const createTap = () => ({
+      outputs: [model.layers[1].output as tf.SymbolicTensor],
+      onRows: vi.fn(),
+      clear: vi.fn(),
+      numPositions: 100,
+      chunkSize: 32,
+    })
+    const tap = createTap()
+    tokenModel.setTap(tap)
+    const controller = new AbortController()
+    const interrupted = tokenModel.replay(controller.signal)
+    controller.abort()
+    tokenModel.reset()
+    await interrupted
+    expect(tap.clear).toHaveBeenCalledOnce()
+    expect(tokenModel.countCached(text)).toBe(0)
+
+    const newTap = createTap()
+    tokenModel.setTap(newTap)
+    await tokenModel.replay() // not the text of the interrupted one
+    expect(newTap.onRows).not.toHaveBeenCalled()
+    expect(newTap.clear).toHaveBeenCalledOnce()
   })
 
   it("continues from a kept prompt, also after another answer", async () => {

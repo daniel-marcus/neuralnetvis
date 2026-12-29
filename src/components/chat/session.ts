@@ -111,6 +111,12 @@ async function showConversation() {
   }
 }
 
+// after the conversation was cleared, not during an answer: the scene is empty, too
+export function resetSession() {
+  session?.replaying?.abort()
+  session?.tokenModel?.reset()
+}
+
 // for this and the next sessions, the conversation continues
 export async function selectModel(name: string) {
   if (!session) return // the chat was closed in the meantime

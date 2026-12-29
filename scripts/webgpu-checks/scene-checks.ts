@@ -250,6 +250,21 @@ async function checkSceneTap(
   await tokenModel.replay()
   await compare("replayed", next, next.length - SEQ_LEN)
 
+  // a new conversation, right after an answer: its last update must not come back
+  await generate(next, 3)
+  tokenModel.reset()
+  await new Promise((r) => setTimeout(r, 300))
+  let maxValue = 0
+  for (const layer of layers) {
+    const values = await readBuffer(backend.device, backend.get(layer.page.attribute)!.buffer!)
+    const { bufferOffset, numNeurons } = layer
+    for (const v of values.subarray(bufferOffset, bufferOffset + numNeurons))
+      maxValue = Math.max(maxValue, Math.abs(v))
+  }
+  check("tap: cleared", maxValue === 0, `max. ${maxValue}`)
+  await generate(prompt.slice(0, 20), 1)
+  await compare("after clearing", prompt.slice(0, 20), 0)
+
   tokenModel.dispose({ keepModel: true })
   newTap.dispose()
   longModel.dispose()
