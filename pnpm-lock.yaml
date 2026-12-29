@@ -222,8 +222,8 @@ importers:
         specifier: ^9.8.2
         version: 9.8.2(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.188.0)
       '@speed-highlight/core':
-        specifier: ^2.2.3
-        version: 2.2.3
+        specifier: ^2.2.4
+        version: 2.2.4
       '@tensorflow/tfjs':
         specifier: ^4.22.0
         version: 4.22.0(seedrandom@3.0.5)
@@ -1418,8 +1418,8 @@ packages:
     resolution: {integrity: sha512-9UmAXNphfTtCuaecuE3TSfLxRL2v5Tc2N9DrAtGP0Zr/y6z3m3F/LytrO+8OvuxgV+W0vMrp2y7cOQEHmJAq3g==}
     engines: {node: '>=22'}
 
-  '@speed-highlight/core@2.2.3':
-    resolution: {integrity: sha512-EpkCezv93PeAV09F3ZgZTn5VYilnqx/Uo9b3j8w1Ib83z+wkDqk9tIEc80ZTyKUWZOruzogisv9em6hYUpD87Q==}
+  '@speed-highlight/core@2.2.4':
+    resolution: {integrity: sha512-n552MWMAToikqwMamXYQPfkXUGkt2EMVM8r2wdcIwtmz367ZZ6fLVk0w+2WYn4fJVeuhaefsrnYNPGrUUym9IA==}
 
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
@@ -4444,7 +4444,7 @@ snapshots:
 
   '@simple-libs/stream-utils@2.0.1': {}
 
-  '@speed-highlight/core@2.2.3': {}
+  '@speed-highlight/core@2.2.4': {}
 
   '@swc/helpers@0.5.24': {}
 
