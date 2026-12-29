@@ -15,6 +15,7 @@ export const searchDocs: BuiltInTool = {
   name: "search_docs",
   description:
     "Answer questions from the user's documents and notes (.md, .txt). Returns the best passages. For code or exact text, use search_files",
+  group: "files",
   needsLargeContext: true,
   unavailableNote: "needs your .md or .txt files",
   // not for files of the model only: the new tool would change the prompt, which had to be computed again

@@ -6,8 +6,14 @@ import { runPythonTool } from "./run-python"
 import { searchDocs } from "./search-docs"
 import { searchFiles } from "./search-files"
 import { searchWikipedia } from "./search-wikipedia"
-import type { BuiltInTool } from "./types"
+import type { BuiltInTool, ToolGroup } from "./types"
 
+// for the user, not for the model
+export const toolGroups: Record<ToolGroup, string> = {
+  files: "all file tools",
+}
+
+// the tools of a group have to be next to each other, see /tools
 export const builtInTools: BuiltInTool[] = [
   getCurrentTime,
   searchWikipedia,

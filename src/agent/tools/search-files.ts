@@ -21,6 +21,7 @@ export const searchFiles: BuiltInTool = {
   name: "search_files",
   description:
     "Find text in all files and their paths, ignores case. Use it first to find where something is or happens, before reading files. Returns the matching lines with their offset for read_file, or the files if there are too many",
+  group: "files",
   needsLargeContext: true,
   parameters: {
     type: "object",

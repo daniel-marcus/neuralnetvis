@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { files } from "@/agent/files"
+import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { getMenu, runCommand } from "./commands"
 import type { ReactNode } from "react"
@@ -157,7 +158,7 @@ describe("/files", () => {
 
 describe("/tools", () => {
   test("leaves a single note for several changes", () => {
-    const names = getValues("", "/tools")!
+    const names = builtInTools.map((t) => t.name)
     for (const name of names) run(`/tools ${name}`)
     expect(getItems()).toEqual(["tools: bash"]) // the only one that was off
     run("/tools bash")
@@ -165,6 +166,26 @@ describe("/tools", () => {
     run("/thinking off")
     run(`/tools ${names[0]}`)
     expect(getItems()).toEqual(["thinking: off", `tools: ${names[0]}`])
+  })
+
+  test("switches all tools of a group", () => {
+    const getMarkers = () =>
+      Object.fromEntries(
+        getMenu("", "/tools")!.options.map((o) => [o.value, toText(o.marker).trim()]),
+      )
+    const fileTools = builtInTools.filter((t) => t.group === "files").map((t) => t.name)
+    const values = getValues("", "/tools")!
+    const start = values.indexOf("files")
+    expect(values.slice(start + 1, start + 1 + fileTools.length)).toEqual(fileTools)
+    expect(getMarkers()).toMatchObject({ files: "on", write_file: "on" })
+
+    run("/tools write_file")
+    expect(getMarkers()).toMatchObject({ files: "some", write_file: "off", read_file: "on" })
+    run("/tools files")
+    expect(getMarkers()).toMatchObject({ files: "on", write_file: "on" })
+    run("/tools files")
+    expect(getMarkers()).toMatchObject({ files: "off", run_python: "on", bash: "off" })
+    expect(Object.keys(getChat().toolSwitches).sort()).toEqual([...fileTools].sort())
   })
 })
 

@@ -2,7 +2,7 @@ import { listOllamaModels } from "@/agent/backends/ollama"
 import { files } from "@/agent/files"
 import { scanFolder } from "@/agent/folder"
 import { resetPermissions } from "@/agent/permissions"
-import { builtInTools } from "@/agent/tools"
+import { builtInTools, toolGroups } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
 import { getErrorMessage } from "@/utils/error"
 import { formatBytes } from "@/utils/helpers"
@@ -18,6 +18,7 @@ import { getActiveTools, isToolActive } from "./active-tools"
 import { DownloadAllLink, DownloadLink } from "./download-link"
 import { enableOllama, selectModel } from "./session"
 import type { ReactNode } from "react"
+import type { BuiltInTool } from "@/agent/tools/types"
 import type { SelectOption } from "../tui"
 
 const getChat = () => useGlobalStore.getState().chat
@@ -116,36 +117,44 @@ const commands: Record<string, Command> = {
     },
   },
   "/tools": {
-    usage: "/tools [name]",
+    usage: "/tools [name | group]",
     description: "switch the tools on or off",
     staysOpen: true,
     emptyNotice: "this model can't use tools, it only continues your text",
     getOptions: () => {
       const { modelName, toolSwitches } = getChat()
       if (isCompletionModel(modelName)) return []
-      return builtInTools.map((tool) => {
-        const isOn = isToolActive(tool, modelName, toolSwitches)
-        return {
-          value: tool.name,
-          marker: (
-            <span className={isOn ? "text-marker" : "text-muted"}>{isOn ? "on " : "off"}</span>
-          ),
+      const isOn = (tool: BuiltInTool) => isToolActive(tool, modelName, toolSwitches)
+      return builtInTools.flatMap((tool, i) => {
+        const { name, group } = tool
+        const option: SelectOption = {
+          value: name,
+          label: group ? `  ${name}` : name,
+          marker: getSwitchMarker([isOn(tool)]),
           description: (
             <>
               {tool.description}
               {tool.note && <Hint> ({tool.note})</Hint>}
-              {isOn && tool.isAvailable?.() === false && <Hint> ({tool.unavailableNote})</Hint>}
+              {isOn(tool) && tool.isAvailable?.() === false && (
+                <Hint> ({tool.unavailableNote})</Hint>
+              )}
             </>
           ),
         }
+        if (!group || group === builtInTools[i - 1]?.group) return [option]
+        const marker = getSwitchMarker(getGroupTools(group).map(isOn))
+        return [{ value: group, marker, description: toolGroups[group] }, option]
       })
     },
     run: (arg) => {
       const { modelName, toolSwitches, update, note, notify } = getChat()
       if (isCompletionModel(modelName)) return notify(getCompletionNotice(modelName))
-      const tool = builtInTools.find((t) => t.name === arg)
-      if (!tool) return notify(`no such tool: ${arg}`)
-      const switches = { ...toolSwitches, [arg]: !isToolActive(tool, modelName, toolSwitches) }
+      const groupTools = getGroupTools(arg)
+      const tools = groupTools.length ? groupTools : builtInTools.filter((t) => t.name === arg)
+      if (!tools.length) return notify(`no such tool: ${arg}`)
+      // a group with some tools off: switches them on
+      const isOn = !tools.every((tool) => isToolActive(tool, modelName, toolSwitches))
+      const switches = { ...toolSwitches, ...Object.fromEntries(tools.map((t) => [t.name, isOn])) }
       update({ toolSwitches: switches })
       const names = getActiveTools(modelName, switches).map((t) => t.name)
       note("tools", `tools: ${names.join(", ") || "none"}`)
@@ -299,6 +308,13 @@ const commands: Record<string, Command> = {
     description: "back to the terminal",
     run: (_arg, { exit }) => exit(),
   },
+}
+
+const getGroupTools = (group: string) => builtInTools.filter((t) => t.group === group)
+
+function getSwitchMarker(switches: boolean[]) {
+  const text = switches.every(Boolean) ? "on" : switches.some(Boolean) ? "some" : "off"
+  return <span className={text === "off" ? "text-muted" : "text-marker"}>{text.padEnd(4)}</span>
 }
 
 // only those in memory

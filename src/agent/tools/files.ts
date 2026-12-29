@@ -13,6 +13,7 @@ const pathSchema = { type: "string", description: "e.g. notes.txt" }
 export const listFiles: BuiltInTool = {
   name: "list_files",
   description: "List the available files, also those of the user (e.g. a code repository)",
+  group: "files",
   needsLargeContext: true,
   parameters: {
     type: "object",
@@ -45,6 +46,7 @@ export const listFiles: BuiltInTool = {
 export const readFile: BuiltInTool = {
   name: "read_file",
   description: "Read a text file",
+  group: "files",
   needsLargeContext: true,
   parameters: {
     type: "object",
@@ -74,6 +76,7 @@ export const writeFile: BuiltInTool = {
   // the chat shows links to files as downloads. Works better here than in the system prompt or the result
   description:
     "Write a text file, replaces an existing one. Link to it in your answer, e.g. [notes.txt](notes.txt)",
+  group: "files",
   needsLargeContext: true,
   parameters: {
     type: "object",
@@ -96,6 +99,7 @@ export const writeFile: BuiltInTool = {
 export const editFile: BuiltInTool = {
   name: "edit_file",
   description: "Replace a part of a text file, the rest stays as it is",
+  group: "files",
   needsLargeContext: true,
   parameters: {
     type: "object",
