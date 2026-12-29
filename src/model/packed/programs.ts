@@ -66,9 +66,9 @@ export interface MatVecConfig {
   threads: number
 }
 
-// TODO: verify on M2, where 8, 1, 128 was the fastest in `pnpm test:webgpu matvec-sweep` (random weights):
-// pnpm test:webgpu chat 8/1/128 8/2/128 8/4/128
-export const MATVEC_CONFIG: MatVecConfig = { threadsPerRow: 8, rowsPerThread: 4, threads: 128 }
+// M2, pnpm test:webgpu chat 8/1/128 8/2/128 8/4/128: 54.9, 48.5, 22.3 tokens/s
+// (8/2/64, the fastest in matvec-sweep: 53.4 vs 54.4 tokens/s)
+export const MATVEC_CONFIG: MatVecConfig = { threadsPerRow: 8, rowsPerThread: 1, threads: 128 }
 
 // adds the products of row r with the inputs of the vec4 j of weights (see MatVecProgram) to its sum
 const dotRow = (r: number) => `
