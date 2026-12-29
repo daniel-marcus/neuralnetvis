@@ -52,7 +52,7 @@
     "@react-spring/web": "^10.1.2",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
-    "@speed-highlight/core": "^2.2.3",
+    "@speed-highlight/core": "^2.2.4",
     "@tensorflow/tfjs": "^4.22.0",
     "@tensorflow/tfjs-backend-wasm": "^4.22.0",
     "@tensorflow/tfjs-backend-webgpu": "^4.22.0",
