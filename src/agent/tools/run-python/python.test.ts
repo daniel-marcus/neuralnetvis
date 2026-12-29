@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { FileStore } from "../../files"
+import { FileStore } from "@/agent/files"
 import { runPython } from "./python"
 
 // with the real interpreter, in worker threads instead of Web Workers

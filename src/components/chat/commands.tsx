@@ -4,6 +4,7 @@ import { scanFolder } from "@/agent/folder"
 import { resetPermissions } from "@/agent/permissions"
 import { builtInTools } from "@/agent/tools"
 import { useGlobalStore } from "@/store"
+import { getErrorMessage } from "@/utils/error"
 import { formatBytes } from "@/utils/helpers"
 import { BROWSER_MODELS, canThink, getBrowserModel, getChatOptions } from "@/store/chat"
 import { getActiveTools, isToolActive } from "./active-tools"
@@ -368,8 +369,6 @@ async function fetchOllamaModels() {
     throw e
   }
 }
-
-const getErrorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const isSetting = (name: string): name is keyof typeof SETTINGS => Object.hasOwn(SETTINGS, name)
 

@@ -1,5 +1,6 @@
 import { toPythonJson } from "./json"
 import { ToolOutput } from "./tool-output"
+import { getErrorMessage } from "@/utils/error"
 import type {
   AgentEvent,
   ChatBackend,
@@ -128,5 +129,3 @@ async function runTool({ name, args }: ToolCall, tools: Tool[], signal?: AbortSi
     return { content: toPythonJson({ error: getErrorMessage(e) }), isError: true }
   }
 }
-
-const getErrorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))

@@ -132,7 +132,6 @@ export const setLayerConfigs: ModelSlice["setLayerConfigs"] = (layerConfigs) =>
 export const getVisConfig: VisSlice["vis"]["getConfig"] = (key) =>
   getScene().getState().vis.getConfig(key)
 
-export const getLayers = () => getScene().getState().allLayers
 export function useHasFocussed() {
   return useSceneStore((s) => typeof s.focussedLayerIdx === "number")
 }

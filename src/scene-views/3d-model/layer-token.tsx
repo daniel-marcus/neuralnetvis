@@ -18,7 +18,7 @@ import type { NeuronLayer } from "@/neuron-layers/types"
 
 // Text input layers: tokens as a paragraph of tiles (instanced mesh, colored by activation) with the
 // decoded text on top. Instance matrices hold the tile positions & sizes, so that connections and
-// highlights find the neurons as usual (see getWorldPos)
+// highlights find the neurons as usual (see getWorldTransform)
 
 type TokenLayerProps = NeuronLayer & {
   measureRef: React.RefObject<THREE.Mesh | null>

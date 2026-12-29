@@ -1,5 +1,5 @@
 import { MontyFileHandle, NOT_HANDLED, type OsCallback } from "@pydantic/monty/wasm"
-import { createNotFoundError, type FileStore } from "../../files"
+import { createNotFoundError, type FileStore } from "@/agent/files"
 
 // Answers the file access of Python code (open, pathlib, os) with the files of the store. Monty passes absolute and
 // normalized paths. It reads local modules this way, too (import helper -> /helper.py)

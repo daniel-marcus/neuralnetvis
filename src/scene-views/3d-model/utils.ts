@@ -28,10 +28,6 @@ export function useAnimatedPosition(position: number[], speed = 0.4) {
   return ref
 }
 
-export function getWorldPos(neuron: Neuron): THREE.Vector3 | undefined {
-  return getWorldTransform(neuron)?.position
-}
-
 // instance scale: e.g. token tiles with the width of the token (see TokenLayer)
 export function getWorldTransform(neuron: Neuron) {
   if (!getNeuronWorldMatrix(neuron.layer, neuron.index, _matrix)) return

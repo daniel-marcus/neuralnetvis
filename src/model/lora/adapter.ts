@@ -99,10 +99,6 @@ export class LoraAdapter {
     return [...this.weights.values()]
   }
 
-  get numParams() {
-    return this.vars.reduce((n, v) => n + v.size, 0)
-  }
-
   get enabled() {
     return this._enabled
   }

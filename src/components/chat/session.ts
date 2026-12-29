@@ -21,6 +21,7 @@ import {
   type BrowserModel,
   type BrowserModelKey,
 } from "@/store/chat"
+import { getErrorMessage } from "@/utils/error"
 import { getActiveTools } from "./active-tools"
 import { showQuestion } from "./question"
 import type { ChatFormat } from "@/agent/backends/chat-format"
@@ -138,7 +139,7 @@ export async function loadModel() {
   } catch (e) {
     if (loading.signal.aborted) return
     console.warn("Failed to load the chat model", e)
-    update({ model: { status: "error", message: e instanceof Error ? e.message : String(e) } })
+    update({ model: { status: "error", message: getErrorMessage(e) } })
   } finally {
     if (current.loading === loading) current.loading = undefined
   }

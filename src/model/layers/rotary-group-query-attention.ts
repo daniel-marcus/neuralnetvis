@@ -1,11 +1,11 @@
 import * as tf from "@tensorflow/tfjs"
 import type { LayerArgs } from "@tensorflow/tfjs-layers/dist/engine/topology"
 import type { Initializer } from "@tensorflow/tfjs-layers/dist/initializers"
-import type { Kwargs } from "@tensorflow/tfjs-layers/dist/types"
 import { causalAdder, getAttentionInputRange, type CachedKeysValues } from "./multi-head-attention"
 import { getInitializer } from "./registry"
 import { canFuseRope, fusedRope, sliceTable } from "./fused"
 import { rmsNormalize } from "./rms-normalization"
+import { getQueryShape, SelfAttentionLayer, toHeadsFirst, toList } from "./self-attention"
 import type { LayerDef } from "./types"
 
 // Self-attention with rotary position embeddings (RoPE) and fewer key/value heads than query heads (grouped
@@ -43,11 +43,7 @@ export interface RotaryGroupQueryAttentionArgs extends LayerArgs {
 // last ones (up to this number), then they are moved to the settled ones, which are copied only for that
 export const MAX_RECENT = 512
 
-type Input = tf.Tensor | tf.SymbolicTensor
-const toList = <T>(x: T | T[]) => (Array.isArray(x) ? x : [x])
-const toHeadsFirst = (t: tf.Tensor) => t.transpose([0, 2, 1, 3]) // [B, T, N, H] <-> [B, N, T, H]
-
-class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
+class RotaryGroupQueryAttentionLayer extends SelfAttentionLayer {
   static className = "RotaryGroupQueryAttention"
   private headDim: number
   private numQueryHeads: number
@@ -58,17 +54,11 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
   private slidingWindow: number | null
   private qkNormEpsilon: number | null
   private kernelInitializer: Initializer
-  // Keras: mha(x, x, use_causal_mask=True), kept on the layer as in Keras3MultiHeadAttentionLayer
-  private useCausalMask = false
   private kernels!: Record<"query" | "key" | "value" | "output", tf.LayerVariable>
   private norms?: Record<"query" | "key", tf.LayerVariable>
   private gate?: tf.LayerVariable
   private rope?: { cos: tf.Tensor2D; sin: tf.Tensor2D } // [positions, headDim], see getRope
   private seqLen = 0 // of the model input, if fixed: the size of the RoPE table
-
-  get isCausal() {
-    return this.useCausalMask
-  }
 
   constructor(args: RotaryGroupQueryAttentionArgs) {
     super(args)
@@ -94,7 +84,7 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
   // weights as the sublayers in Keras (EinsumDense kernels "bqm,muh->bquh" etc., RMSNormalization scales),
   // in the order of import-keras.ts (without the gate: not in the Keras class)
   override build(inputShape: tf.Shape | tf.Shape[]): void {
-    const shape = (Array.isArray(inputShape[0]) ? inputShape[0] : inputShape) as tf.Shape
+    const shape = getQueryShape(inputShape)
     const dim = shape[shape.length - 1] as number
     this.seqLen = (shape[1] as number | null) ?? 0
     const [h, nq, nkv] = [this.headDim, this.numQueryHeads, this.numKeyValueHeads]
@@ -113,20 +103,6 @@ class RotaryGroupQueryAttentionLayer extends tf.layers.Layer {
     }
     if (this.useHeadGate) this.gate = kernel("gate", [dim, nq])
     this.built = true
-  }
-
-  // self-attention only: [x, x] (as in Keras) is a single graph input, see Keras3MultiHeadAttentionLayer.apply
-  override apply(inputs: Input | Input[], kwargs: Kwargs = {}) {
-    if (kwargs.useCausalMask) this.useCausalMask = true
-    const [query, value, key] = toList(inputs)
-    const isSelfAttention = (!value || value === query) && (!key || key === query)
-    if (!isSelfAttention)
-      throw new Error("RotaryGroupQueryAttention: only self-attention is supported")
-    return super.apply(query, kwargs)
-  }
-
-  override computeOutputShape(inputShape: tf.Shape | tf.Shape[]) {
-    return (Array.isArray(inputShape[0]) ? inputShape[0] : inputShape) as tf.Shape
   }
 
   override call(inputs: tf.Tensor | tf.Tensor[]): tf.Tensor {

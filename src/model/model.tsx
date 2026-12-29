@@ -8,6 +8,7 @@ import { canUsePackedWeights } from "./packed/packed"
 import { withPlaceholders } from "./packed/placeholder"
 import { ExtLink } from "@/components/ui-elements/buttons"
 import { useHasLesson } from "@/components/lesson"
+import { getErrorMessage } from "@/utils/error"
 import { useKeyCommand } from "@/utils/key-command"
 import { loadTokenizer } from "@/data/dataset"
 import { getLayerDef, layerDefMap } from "./layers"
@@ -163,7 +164,7 @@ async function getPretrained(
     if (statusId) clearStatus(statusId)
     if (!signal?.aborted) {
       console.warn("Failed to load pretrained model from", path, e)
-      const message = e instanceof Error ? e.message : String(e)
+      const message = getErrorMessage(e)
       setStatus(`Failed to load the model: ${message}`, null, { id: LOAD_ERROR_ID, duration: 15 })
     }
     return { model: undefined, loadState: null }

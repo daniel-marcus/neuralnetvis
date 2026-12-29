@@ -1,5 +1,6 @@
-import { decodeText } from "../../text"
-import type { FileStore } from "../../files"
+import { decodeText } from "@/agent/text"
+import { getErrorMessage } from "@/utils/error"
+import type { FileStore } from "@/agent/files"
 import type { CommandName, InMemoryFs } from "just-bash/browser"
 
 // Runs commands of the model with just-bash, a simulated shell in TypeScript: no processes and no network. It only
@@ -108,5 +109,3 @@ function truncate(text: string, maxChars: number, hint = "") {
   if (trimmed.length <= maxChars) return trimmed
   return `${trimmed.slice(0, maxChars)}... (truncated, ${trimmed.length} characters in total${hint})`
 }
-
-const getErrorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))

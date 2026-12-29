@@ -1,5 +1,6 @@
 import { checkFileSize, type FileInfo, type FileStore } from "./files"
 import { decodeText } from "./text"
+import { getErrorMessage } from "@/utils/error"
 
 // Files of the user: added to the virtual file system and mentioned in a message as @data.csv
 
@@ -62,7 +63,7 @@ export async function attachFiles(text: string, files: FileStore, toolNames: str
         return createNote(path, await files.read(path), toolNames, maxChars)
       } catch (e) {
         // of a local folder: binary, too large or deleted since
-        return `[Attached file: ${path}, can't be read: ${e instanceof Error ? e.message : e}]`
+        return `[Attached file: ${path}, can't be read: ${getErrorMessage(e)}]`
       }
     }),
   )

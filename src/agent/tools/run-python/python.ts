@@ -1,5 +1,5 @@
 import type { Monty, MontySession, OsCallback } from "@pydantic/monty/wasm"
-import type { FileStore } from "../../files"
+import type { FileStore } from "@/agent/files"
 
 // Runs Python code of the model with Monty, an interpreter for a subset of Python, in a Web Worker. The code has no
 // access to the page, the user's files or the network: there is nothing in the interpreter to reach them. It can only

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FileStore } from "../../files"
+import { FileStore } from "@/agent/files"
 import { runPython } from "./python"
 
 // in its own file to run in parallel: takes longer than the time limit of the code

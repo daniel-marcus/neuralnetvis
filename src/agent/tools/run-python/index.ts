@@ -1,4 +1,4 @@
-import { files } from "../../files"
+import { files } from "@/agent/files"
 import { runPython } from "./python"
 import type { BuiltInTool } from "../types"
 

@@ -1,6 +1,7 @@
 import { files } from "@/agent/files"
 import { useGlobalStore } from "@/store"
 import { downloadBlob } from "@/utils/download"
+import { getErrorMessage } from "@/utils/error"
 import type { MouseEvent, ReactNode } from "react"
 
 const LINK_CLASS = "text-white underline decoration-muted hover:text-marker hover:decoration-marker"
@@ -29,7 +30,7 @@ async function download(path: string) {
     const content = await files.read(path)
     downloadBlob(new Blob([content], { type: "text/plain;charset=utf-8" }), path.split("/").at(-1)!)
   } catch (e) {
-    useGlobalStore.getState().chat.notify(e instanceof Error ? e.message : String(e))
+    useGlobalStore.getState().chat.notify(getErrorMessage(e))
   }
 }
 
@@ -46,7 +47,7 @@ async function downloadAll() {
   try {
     downloadBlob(await zipFiles(), "files.zip")
   } catch (e) {
-    notify(`download failed: ${e instanceof Error ? e.message : String(e)}`)
+    notify(`download failed: ${getErrorMessage(e)}`)
   }
 }
 

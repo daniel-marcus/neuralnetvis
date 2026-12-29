@@ -4,6 +4,7 @@ import type { Initializer } from "@tensorflow/tfjs-layers/dist/initializers"
 import type { Kwargs } from "@tensorflow/tfjs-layers/dist/types"
 import { getUnits } from "@/neuron-layers/helpers"
 import { getInitializer, serializeInitializer } from "./registry"
+import { getQueryShape, SelfAttentionLayer, toHeadsFirst, toList } from "./self-attention"
 import type { GetInputRangeFunc, LayerDef } from "./types"
 
 // Self-attention as Keras' MultiHeadAttention (mha(x, x), attention over the sequence axis), with the same
@@ -28,10 +29,6 @@ export interface MultiHeadAttentionArgs extends LayerArgs {
   biasConstraint?: unknown // only null
 }
 
-type Input = tf.Tensor | tf.SymbolicTensor
-const toList = <T>(x: T | T[]) => (Array.isArray(x) ? x : [x])
-const toHeadsFirst = (t: tf.Tensor) => t.transpose([0, 2, 1, 3]) // [B, T, N, H] <-> [B, N, T, H]
-
 // e.g. LoRA training trims each batch to its longest sample (see toTensors): a new length in almost every step
 const MAX_CAUSAL_MASKS = 4
 
@@ -53,7 +50,7 @@ const unsupported = (name: string) => {
   throw new Error(`MultiHeadAttention: ${name} is not supported`)
 }
 
-class MultiHeadAttentionLayer extends tf.layers.Layer {
+class MultiHeadAttentionLayer extends SelfAttentionLayer {
   static className = "MultiHeadAttention"
   private numHeads: number
   private keyDim: number
@@ -63,17 +60,10 @@ class MultiHeadAttentionLayer extends tf.layers.Layer {
   private kernelInitializer: Initializer
   private biasInitializer: Initializer
   private queryShape: tf.Shape | null = null // = key and value shape (self-attention), in the config
-  // Keras: mha(x, x, use_causal_mask=True). tfjs stores call kwargs on the node (and serializes them),
-  // but predict/evaluate/fit don't pass them to call(), so keep it on the layer
-  private useCausalMask = false
   private projections?: Record<ProjectionName, ProjectionWeights>
   // the causal mask only depends on the sequence length: computed once instead of in every call, the most
   // recently used lengths
   private causalMasks = new Map<number, tf.Tensor>()
-
-  get isCausal() {
-    return this.useCausalMask
-  }
 
   constructor(args: MultiHeadAttentionArgs) {
     super(args)
@@ -94,7 +84,7 @@ class MultiHeadAttentionLayer extends tf.layers.Layer {
 
   // weights as the EinsumDense sublayers of Keras/tfjs (in this order, see import-keras.ts and safetensors/gpt2.ts)
   override build(inputShape: tf.Shape | tf.Shape[]): void {
-    const shape = (Array.isArray(inputShape[0]) ? inputShape[0] : inputShape) as tf.Shape
+    const shape = getQueryShape(inputShape)
     this.queryShape = shape
     const dim = shape[shape.length - 1] as number
     const [n, k, v] = [this.numHeads, this.keyDim, this.valueDim]
@@ -124,20 +114,6 @@ class MultiHeadAttentionLayer extends tf.layers.Layer {
       output: add("output", [n, v], [dim]),
     }
     this.built = true
-  }
-
-  // self-attention only: [x, x] (as in Keras) is a single graph input. With [x, x], tfjs' executor disposes
-  // x too early in predict/evaluate ("Tensor is disposed")
-  override apply(inputs: Input | Input[], kwargs: Kwargs = {}) {
-    if (kwargs.useCausalMask) this.useCausalMask = true
-    const [query, value, key] = toList(inputs)
-    const isSelfAttention = (!value || value === query) && (!key || key === query)
-    if (!isSelfAttention) throw new Error("MultiHeadAttention: only self-attention is supported")
-    return super.apply(query, kwargs)
-  }
-
-  override computeOutputShape(inputShape: tf.Shape | tf.Shape[]) {
-    return (Array.isArray(inputShape[0]) ? inputShape[0] : inputShape) as tf.Shape
   }
 
   override call(inputs: tf.Tensor | tf.Tensor[], kwargs: Kwargs = {}): tf.Tensor {
