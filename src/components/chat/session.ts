@@ -1,10 +1,10 @@
 import * as tf from "@tensorflow/tfjs"
 import { BrowserBackend } from "@/agent/backends/browser"
-import { loadCodec } from "@/agent/backends/codec"
+import { loadCodec, type TokenCodec } from "@/agent/backends/codec"
 import { lfm2Format } from "@/agent/backends/lfm2-template"
 import { lfm3Format } from "@/agent/backends/lfm3-template"
 import { loadOllamaBackend } from "@/agent/backends/ollama"
-import { TfjsTokenModel } from "@/agent/backends/tfjs"
+import { TfjsTokenModel, type TokenModelTap } from "@/agent/backends/tfjs"
 import { attachFiles, findMentions } from "@/agent/attachments"
 import { files } from "@/agent/files"
 import { runAgent } from "@/agent/loop"
@@ -39,8 +39,10 @@ interface Session {
   running?: AbortController
   tokenModel?: TfjsTokenModel
   backend?: ChatBackend
+  usesSceneModel?: boolean // the scene disposes it
 }
 
+let sceneTap: TokenModelTap | undefined
 let session: Session | undefined
 
 const getChat = () => useGlobalStore.getState().chat
@@ -67,9 +69,45 @@ export async function openSession() {
   else update({ model: { status: "confirm" } })
 }
 
+// split view: with the model that the scene has already loaded
+export async function openSceneSession(model: tf.LayersModel) {
+  closeSession()
+  const { update } = getChat()
+  const browserModel = SCENE_MODEL
+  const loading = new AbortController()
+  const tokenModel = new TfjsTokenModel(model)
+  tokenModel.setTap(sceneTap)
+  const current: Session = { loading, tokenModel, usesSceneModel: true }
+  session = current
+  const { name, contextLength } = browserModel
+  update({ modelName: name, contextLength, model: { status: "loading" } })
+  try {
+    const codec = await loadCodec(fetchTokenizer(getModelDef(browserModel.key)!, loading.signal))
+    if (session !== current) return
+    current.backend = createBrowserBackend(browserModel, tokenModel, codec)
+    update({ model: { status: "ready" } })
+  } catch (e) {
+    if (session !== current) return
+    console.warn("Failed to load the tokenizer", e)
+    update({ model: { status: "error", message: getErrorMessage(e) } })
+  } finally {
+    current.loading = undefined
+  }
+}
+
+const SCENE_MODEL = getBrowserModel("LFM3-1.7B")!
+
+// shows the computed layers in the scene, also during an answer
+export function setSceneTap(tap?: TokenModelTap) {
+  sceneTap = tap
+  if (session?.usesSceneModel) session.tokenModel?.setTap(tap)
+}
+
 // for this and the next sessions, the conversation continues
 export async function selectModel(name: string) {
   if (!session) return // the chat was closed in the meantime
+  if (session.usesSceneModel)
+    return getChat().notify("the split view has only the model of the scene")
   closeSession()
   writeStorage(STORAGE_KEY, name)
   selectedModel = name
@@ -109,7 +147,7 @@ function writeStorage(key: string, value: string) {
 
 export async function loadModel() {
   const current = session
-  if (!current || current.backend || current.loading) return
+  if (!current || current.backend || current.loading || current.usesSceneModel) return
   const { update, modelName } = getChat()
   const loading = new AbortController()
   current.loading = loading
@@ -145,20 +183,25 @@ export async function loadModel() {
   }
 }
 
-async function loadBrowserBackend(
+const createBrowserBackend = (
   { key, name, contextLength }: BrowserModel,
+  tokenModel: TfjsTokenModel,
+  codec: TokenCodec,
+) => new BrowserBackend(tokenModel, codec, { name, format: FORMATS[key], contextLength })
+
+async function loadBrowserBackend(
+  browserModel: BrowserModel,
   signal: AbortSignal,
   onProgress: (loadedBytes: number, totalBytes: number) => void,
 ) {
-  const modelDef = getModelDef(key)!
+  const modelDef = getModelDef(browserModel.key)!
   const codecPromise = loadCodec(fetchTokenizer(modelDef, signal))
   codecPromise.catch(() => {}) // handled below, if the model doesn't fail first
   const model = await loadPretrained(modelDef, { signal, onProgress })
   const tokenModel = new TfjsTokenModel(model)
   try {
     const codec = await codecPromise
-    const options = { name, format: FORMATS[key], contextLength }
-    return { tokenModel, backend: new BrowserBackend(tokenModel, codec, options) }
+    return { tokenModel, backend: createBrowserBackend(browserModel, tokenModel, codec) }
   } catch (e) {
     tokenModel.dispose()
     throw e
@@ -168,7 +211,7 @@ async function loadBrowserBackend(
 export function closeSession() {
   session?.loading?.abort()
   session?.running?.abort()
-  session?.tokenModel?.dispose()
+  session?.tokenModel?.dispose({ keepModel: session.usesSceneModel })
   session = undefined
   getChat().update({ model: { status: "none" } })
 }

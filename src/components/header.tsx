@@ -3,11 +3,13 @@
 import { useState } from "react"
 import Headroom from "react-headroom"
 import { Logo } from "./logo"
+import { useIsSplit } from "./chat/split"
 import { TabMenu, useIsPlayMode } from "./tab-menu"
 
 export const Header = () => {
   const [showGradient, setShowGradient] = useState(false)
   const isPlayMode = useIsPlayMode()
+  const isSplit = useIsSplit()
   return (
     <div
       className={`${
@@ -28,7 +30,7 @@ export const Header = () => {
            to-transparent z-[-1]`}
           />
           <Logo />
-          <TabMenu />
+          {!isSplit && <TabMenu />}
         </div>
       </Headroom>
     </div>

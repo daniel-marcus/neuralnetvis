@@ -26,6 +26,7 @@ import { SampleViewer } from "./sample-viewer"
 import { useScreenshotSettings } from "@/utils/screenshot"
 import { useDidMount } from "@/utils/helpers"
 import { useInView } from "@/utils/screen"
+import { useIsSplit, useSceneSession } from "@/components/chat/split"
 import { useHasActiveTile } from "@/components/tile-grid-data"
 
 import type { TileDef } from "@/components/tile-grid-data"
@@ -41,6 +42,8 @@ function SceneViewerInner(props: SceneViewerProps) {
   const shouldLoad = useShouldLoad(ref, isActive)
   const dsDef = useDsDef(dsKey)
   const ds = useDataset(shouldLoad ? dsDef : undefined) // no dataset -> no model either
+  const isSplit = useIsSplit() && isActive
+  useSceneSession(isSplit)
   const model = useModel(ds)
   useTraining(model, ds)
   useFreeGpuMemory(isActive)
@@ -53,7 +56,10 @@ function SceneViewerInner(props: SceneViewerProps) {
   const sampleViewerIdxs = useSceneStore((s) => s.sampleViewerIdxs)
   const sampleViewerEnabled = useSceneStore((s) => s.showSampleViewer)
   const showSampleViewer =
-    isActive && sampleViewerEnabled && (!!sampleViewerIdxs.length || dsDef?.sampleViewer)
+    isActive &&
+    !isSplit &&
+    sampleViewerEnabled &&
+    (!!sampleViewerIdxs.length || dsDef?.sampleViewer)
   const ownCanvas = !!dsDef?.mapProps
   useScreenshotSettings(isActive)
   const { neuronInspectorRef, sampleViewerRef } = useDomRefs()
@@ -69,36 +75,43 @@ function SceneViewerInner(props: SceneViewerProps) {
       {!!dsDef?.camProps && <VideoWindow />}
       <SampleName />
       <CanvasView {...props} ownCanvas={ownCanvas} />
-      {isExploring && isActive && didMount && <LayerWheel />}
+      {isExploring && isActive && !isSplit && didMount && <LayerWheel />}
       {isActive && <BlurMask />}
-      <SceneOverlay section={section}>
-        <div
-          className={`w-full ${
-            isActive ? "sticky left-0 p-main pt-(--header-height)!" : "p-4"
-          } flex flex-col gap-2 sm:gap-4 items-start`}
-        >
-          <SceneTitle title={title} href={path} section={section} ds={ds ?? dsDef} />
+      {isSplit ? (
+        // the only way to start the download, hidden when the model is loaded
+        <div className="absolute top-0 left-0 p-main pointer-events-none">
           <LoadWeightsButton />
-          {section === "play" && isActive && <SceneButtons />}
-          {section === "play" &&
-            isActive &&
-            view === "layers" &&
-            hasInputArea &&
-            (dsDef?.tokenizerName ? (
-              <TextArea title={dsDef.drawOptions?.title ?? "Write a review"} />
-            ) : (
-              <DrawArea title={dsDef?.drawOptions?.title} />
-            ))}
         </div>
-        {view === "evaluation" && <EvaluationView />}
-      </SceneOverlay>
-      {section === "play" && view === "layers" && !showSampleViewer && <SampleSlider />}
+      ) : (
+        <SceneOverlay section={section}>
+          <div
+            className={`w-full ${
+              isActive ? "sticky left-0 p-main pt-(--header-height)!" : "p-4"
+            } flex flex-col gap-2 sm:gap-4 items-start`}
+          >
+            <SceneTitle title={title} href={path} section={section} ds={ds ?? dsDef} />
+            <LoadWeightsButton />
+            {section === "play" && isActive && <SceneButtons />}
+            {section === "play" &&
+              isActive &&
+              view === "layers" &&
+              hasInputArea &&
+              (dsDef?.tokenizerName ? (
+                <TextArea title={dsDef.drawOptions?.title ?? "Write a review"} />
+              ) : (
+                <DrawArea title={dsDef?.drawOptions?.title} />
+              ))}
+          </div>
+          {view === "evaluation" && <EvaluationView />}
+        </SceneOverlay>
+      )}
+      {section === "play" && view === "layers" && !isSplit && !showSampleViewer && <SampleSlider />}
       {showSampleViewer && (
         <Portal target={sampleViewerRef}>
           <SampleViewer />
         </Portal>
       )}
-      {isActive && (
+      {isActive && !isSplit && (
         <Portal target={neuronInspectorRef}>
           <NeuronInspector />
         </Portal>

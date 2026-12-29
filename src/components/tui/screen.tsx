@@ -72,7 +72,7 @@ export function Screen({
     <div
       ref={screenRef}
       // size container: cqh is relative to the visible height, also with an on-screen keyboard
-      className={`fixed inset-0 z-40 @container-size flex flex-col bg-background text-foreground whitespace-pre-wrap wrap-break-word cursor-text ${className}`}
+      className={`fixed inset-0 z-40 @container-size flex flex-col bg-screen sm:[--padding-main:1.5rem] text-foreground whitespace-pre-wrap wrap-break-word cursor-text ${className}`}
       style={style}
       onClick={focusInput}
     >

@@ -3,16 +3,28 @@
 import { lazy, Suspense } from "react"
 import { usePathname } from "next/navigation"
 import { CHAT_PATH } from "../terminal"
+import { useIsSplit } from "./split"
+import { SplitBar } from "./split-bar"
 
 const ChatView = lazy(() => import("./chat-view").then((m) => ({ default: m.ChatView })))
 
 /** LLM chat with tools on /chat. Rendered in App as the terminal, loaded only when needed */
 export function Chat() {
   const pathname = usePathname()
-  if (pathname !== CHAT_PATH) return null
+  const isSplit = useIsSplit()
+  if (pathname !== CHAT_PATH && !isSplit) return null
   return (
-    <Suspense fallback={<div className="fixed inset-0 z-40 bg-background" />}>
-      <ChatView />
-    </Suspense>
+    <>
+      <Suspense
+        fallback={
+          <div
+            className={`fixed inset-0 z-40 bg-screen ${isSplit ? "right-[calc(100%-var(--split))]!" : ""}`}
+          />
+        }
+      >
+        <ChatView isSplit={isSplit} />
+      </Suspense>
+      {isSplit && <SplitBar />}
+    </>
   )
 }

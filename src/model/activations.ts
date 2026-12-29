@@ -22,7 +22,12 @@ interface UpdatedLayers {
   lids: Set<NeuronLayer["lid"]>
 }
 
-export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
+interface ActivationUpdaterProps {
+  layers: NeuronLayer[]
+  isPaused?: boolean // something else writes the activations, see ChatActivations
+}
+
+export function ActivationUpdater({ layers, isPaused = false }: ActivationUpdaterProps) {
   const currSample = useSample()
   const model = useSceneStore((s) => s.model)
   const stats = useActivationStats()
@@ -40,8 +45,9 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
   const latestSampleIdx = useRef<Sample["index"]>(-1)
   const source = useMemo(() => {
     const isNextToken = ds?.task === "nextToken"
-    return model && createActivationSource({ model, layers, backend, isNextToken })
-  }, [model, ds, layers, backend])
+    if (!model || isPaused) return
+    return createActivationSource({ model, layers, backend, isNextToken })
+  }, [model, ds, layers, backend, isPaused])
   useEffect(() => () => source?.dispose(), [source])
 
   const maybeUpdate = useCallback(

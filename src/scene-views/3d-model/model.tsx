@@ -6,6 +6,8 @@ import { useLayers, type NeuronLayer } from "@/neuron-layers"
 import { ActivationUpdater } from "@/model/activations"
 import { moveCameraTo, useAnimatedPosition } from "./utils"
 import { Layer } from "./layer"
+import { ChatActivations } from "./chat-activations"
+import { useIsSplit } from "@/components/chat/split"
 import { HoverComponents } from "./interactions"
 import { useIsPlayMode } from "@/components/tab-menu"
 import { useBackend } from "@/utils/webgpu"
@@ -18,9 +20,12 @@ export const Model = () => {
   useGpuBuffers(mountedLayers)
   useAutoExpand()
   useCameraShifter(visibleLayers)
+  const isActive = useSceneStore((s) => s.isActive)
+  const isSplit = useIsSplit() && isActive
   return (
     <>
-      <ActivationUpdater layers={visibleLayers} />
+      <ActivationUpdater layers={visibleLayers} isPaused={isSplit} />
+      {isSplit && <ChatActivations layers={visibleLayers} />}
       <ModelShifter visibleLayers={visibleLayers}>
         {mountedLayers.map((l) => (
           <Layer key={l.lid} {...l} visibleLayers={visibleLayers} />

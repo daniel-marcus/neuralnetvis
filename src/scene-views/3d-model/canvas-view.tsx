@@ -17,6 +17,7 @@ import { getTileDuration, useHasActiveTile } from "@/components/tile-grid-data"
 import { Graph } from "../graph"
 import { useKeyCommand } from "@/utils/key-command"
 import { isWebGPUBackend, useIsWebGPU } from "@/utils/webgpu"
+import { useIsSplit } from "@/components/chat/split"
 import { ScissorView } from "./scissor-view"
 import { CanvasTargetView } from "./canvas-target-view"
 import type { WebGPURendererParameters } from "three/src/renderers/webgpu/WebGPURenderer.js"
@@ -38,13 +39,15 @@ export const CanvasView = (props: CanvasViewProps) => {
   const store = useContext(SceneContext) // needs to be passed inside the View component
   const setHasRendered = useSceneStore((s) => s.setHasRendered)
   const mainRenderer = useGlobalStore((s) => s.renderer)
-  const fullSize = useFullSize(isActive)
+  const isSplit = useIsSplit()
+  const fullSize = useFullSize(isActive) && !isSplit // split: as its container
   if (gpuDevice === null || !mainRenderer) return null // not initialized yet
   const isWebGPU = isWebGPUBackend(mainRenderer.backend)
   if (isWebGPU)
     return (
       <CanvasTargetView
-        className={`absolute ${fullSize ? "w-screen h-screen" : "w-full h-full"} select-none ${
+        // !: when the window is resized, R3F sets the size of the main canvas as inline style of the current target
+        className={`absolute ${fullSize ? "w-screen h-screen" : "w-full! h-full!"} select-none ${
           isActive ? "" : "touch-pan-y!"
         } ${invisible ? "pointer-events-none opacity-0" : ""}`}
         onFirstRender={setHasRendered}

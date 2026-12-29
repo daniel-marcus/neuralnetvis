@@ -35,7 +35,7 @@ export function DropZone({ onDrop }: DropZoneProps) {
   if (!isDragging) return null
   return (
     <div
-      className="fixed inset-0 z-50 p-main bg-background/80"
+      className="fixed inset-0 z-50 p-main bg-screen/80"
       // covers everything and its children get no events: only fired when leaving the window
       onDragLeave={() => setIsDragging(false)}
     >

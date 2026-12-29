@@ -16,6 +16,7 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-muted: rgb(82, 78, 86); /* hints: 50% foreground on background */
+  --color-screen: rgb(20, 18, 22); /* chat and terminal */
   --color-box: rgba(24, 28, 32, 0.7);
   --color-box-dark: rgba(12, 14, 16, 0.9);
   --color-box-solid: rgba(24, 28, 32, 1);
@@ -129,6 +130,7 @@
   --background: #0d0000;
   --foreground: rgb(150, 156, 171);
   --padding-main: calc(var(--spacing) * 1.75);
+  --split: calc(100% / 3); /* width of the chat next to the scene, see SplitBar */
   @media (width >= theme(--breakpoint-xs)) {
     --padding-main: calc(var(--spacing) * 2.5);
   }

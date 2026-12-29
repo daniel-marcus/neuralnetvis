@@ -12,6 +12,7 @@ import { tiles, useHasActiveTile, getTileDuration, type Section } from "./tile-g
 import { usePrevious } from "@/utils/helpers"
 import { useIsScreen } from "@/utils/screen"
 import { useHasLesson } from "./lesson"
+import { useIsSplit } from "./chat/split"
 import type { ReactNode, CSSProperties } from "react"
 
 const sections = ["learn", "play"] as const
@@ -111,6 +112,7 @@ function Tile(props: TileProps) {
     }
   })
 
+  const isSplit = useIsSplit() && isActive
   const [localActive, setLocalActive] = useState(isActive)
   const [inTransition, setInTransition] = useState(false)
   useEffect(() => {
@@ -137,17 +139,22 @@ function Tile(props: TileProps) {
         } as CSSProperties
       }
     >
+      {isSplit && <div className="fixed inset-0 bg-screen" />}
       <div
         className={`tile-inner rounded-box overflow-hidden origin-center ${
           localActive
-            ? "fixed inset-0 w-screen h-dvh z-10"
+            ? isSplit
+              ? "fixed inset-y-4 left-(--split) right-0 z-10 bg-background rounded-r-none!" // panel next to the chat
+              : "fixed inset-0 w-screen h-dvh z-10"
             : "relative w-(--tile-width) h-(--tile-height)"
         } ${
-          isActive === localActive
-            ? "[transition-property:all,border-color] duration-[var(--tile-duration),0s] ease-in-out"
-            : isActive && !localActive
-              ? "translate-x-(--offset-x) translate-y-(--offset-y)"
-              : "-translate-x-(--offset-x) -translate-y-(--offset-y) z-5"
+          isSplit && !inTransition
+            ? "transition-none" // follows the SplitBar
+            : isActive === localActive
+              ? "[transition-property:all,border-color] duration-[var(--tile-duration),0s] ease-in-out"
+              : isActive && !localActive
+                ? "translate-x-(--offset-x) translate-y-(--offset-y)"
+                : "-translate-x-(--offset-x) -translate-y-(--offset-y) z-5"
         } border-2 ${
           isActive || inTransition
             ? "border-transparent! border-0!"
