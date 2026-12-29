@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import * as tf from "@tensorflow/tfjs"
-import { getActivations } from "./activations"
+import { getActivations, getLayersToUpdate } from "./activations"
 import { normalizeForLayer } from "./normalize-layer"
 import { createActivationSource } from "./activation-source"
 import { getSingleOutput } from "./get-layer-activations"
@@ -141,6 +141,33 @@ describe("normalizeForLayer", () => {
       const result = normalizeForLayer({ actTensor, layer, inputRange: [-1, 1] })
       expectClose(result.dataSync(), [0, 0.5, 1])
     })
+  })
+})
+
+describe("getLayersToUpdate", () => {
+  const layers = (["input", "hidden", "hidden", "output"] as const).map(
+    (layerPos, index) => ({ lid: `layer${index}`, index, layerPos }) as NeuronLayer,
+  )
+  const getIdxs = (options: Parameters<typeof getLayersToUpdate>[1]) =>
+    getLayersToUpdate(layers, options).map((l) => l.index)
+
+  it("returns all layers for a new sample", () => {
+    expect(getIdxs({})).toEqual([0, 1, 2, 3])
+  })
+
+  it("skips layers that already show the sample", () => {
+    expect(getIdxs({ updated: new Set(["layer0", "layer2"]) })).toEqual([1, 3])
+  })
+
+  it("returns only the focussed layer", () => {
+    expect(getIdxs({ focusIdx: 0 })).toEqual([0])
+    expect(getIdxs({ focusIdx: 1, updated: new Set(["layer1"]) })).toEqual([])
+  })
+
+  it("adds the output layer for the next token prediction", () => {
+    expect(getIdxs({ focusIdx: 1, isNextToken: true })).toEqual([1, 3])
+    const updated = new Set(["layer3"])
+    expect(getIdxs({ focusIdx: 1, isNextToken: true, updated })).toEqual([1])
   })
 })
 

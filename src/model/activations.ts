@@ -17,8 +17,10 @@ import type Backend from "three/src/renderers/common/Backend.js"
 import type { NeuronLayer } from "@/neuron-layers"
 import type { LayerActivations } from "./types"
 
-// key: sample index and adapter version (LoRA: same model, new outputs)
-type UpdateTracker = Map<string, Set<NeuronLayer["lid"]>>
+interface UpdatedLayers {
+  key: string // sample index and adapter version (LoRA: same model, new outputs)
+  lids: Set<NeuronLayer["lid"]>
+}
 
 export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
   const currSample = useSample()
@@ -34,7 +36,7 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
   const adapterVersion = useSceneStore((s) => s.adapterVersion)
 
   // keep track which layers already show the current sample
-  const updateTracker = useRef<UpdateTracker>(new Map())
+  const updatedLayers = useRef<UpdatedLayers>(undefined)
   const latestSampleIdx = useRef<Sample["index"]>(-1)
   const source = useMemo(() => {
     const isNextToken = ds?.task === "nextToken"
@@ -46,55 +48,37 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
     async (sample?: Sample, focusIdx?: number) => {
       if (!model || !source || !sample || hasPlaceholders(model)) return
       latestSampleIdx.current = sample.index
-      const trackerKey = `${sample.index}_${adapterVersion}`
-
-      const updatedLayers = updateTracker.current.get(trackerKey) ?? new Set()
-      const needsUpdate = (l: NeuronLayer) => !updatedLayers.has(l.lid)
-      // nextToken: the next word suggestions (TextArea) need the output layer even if another layer is focussed
-      const keepOutput = ds?.task === "nextToken"
-      const isFocussed = (l: NeuronLayer) =>
-        l.index === focusIdx || (keepOutput && l.layerPos === "output")
-      const layersToUpdate =
-        typeof focusIdx === "number"
-          ? layers.filter((l) => isFocussed(l) && needsUpdate(l))
-          : layers.filter(needsUpdate)
+      const key = `${sample.index}_${adapterVersion}`
+      const updated = updatedLayers.current?.key === key ? updatedLayers.current.lids : undefined
+      const isNextToken = ds?.task === "nextToken"
+      const layersToUpdate = getLayersToUpdate(layers, { updated, focusIdx, isNextToken })
       if (!layersToUpdate.length) return
 
-      const seqPos = ds?.task === "nextToken" ? getSeqPosition(sample.X, ds.tokenizer) : undefined
+      const seqPos = isNextToken ? getSeqPosition(sample.X, ds.tokenizer) : undefined
       const tokenInput = ds?.tokenizer ? { tokenizer: ds.tokenizer, task: ds.task } : undefined
       const inputRange = ds?.preprocessFunc && imageInputRanges[ds.preprocessFunc]
       const isStale = () => latestSampleIdx.current !== sample.index // model changed (see reset below)
 
       const t0 = performance.now()
-      // let lastYield = t0
-
-      const LAYERS_PER_BATCH = 500 // TODO: tune for large models
-      for (let i = 0; i < layersToUpdate.length; i += LAYERS_PER_BATCH) {
-        if (latestSampleIdx.current !== sample.index) return // abort if sample changed already
-        const layersBatch = layersToUpdate.slice(i, i + LAYERS_PER_BATCH)
-        const newActivations = await getActivations(backend, model, layersBatch, sample, {
-          source,
-          isRegression,
-          stats,
-          seqPos,
-          tokenInput,
-          inputRange,
-          shouldAbort: isStale,
-        })
-        if (!newActivations) return // aborted
-        setActivations(newActivations)
-        invalidate()
-        freeUnusedGpuBuffers(MAX_UNUSED_BYTES)
-        // await new Promise((r) => setTimeout(r, 0)) // yield to avoid blocking
-      }
+      const newActivations = await getActivations(backend, model, layersToUpdate, sample, {
+        source,
+        isRegression,
+        stats,
+        seqPos,
+        tokenInput,
+        inputRange,
+        shouldAbort: isStale,
+      })
+      if (!newActivations) return // aborted
+      setActivations(newActivations)
+      invalidate()
+      freeUnusedGpuBuffers(MAX_UNUSED_BYTES)
       const dt = performance.now() - t0
       if (isDebug()) console.log(`>> total: ${dt}ms (${layersToUpdate.length})`)
 
-      const newUpdated = new Set(updatedLayers)
-      const updated = source.updatesAllLayers ? layers : layersToUpdate
-      updated.forEach((l) => newUpdated.add(l.lid))
-      updateTracker.current = new Map()
-      updateTracker.current.set(trackerKey, newUpdated)
+      const newlyUpdated = source.updatesAllLayers ? layers : layersToUpdate
+      const lids = new Set([...(updated ?? []), ...newlyUpdated.map((l) => l.lid)])
+      updatedLayers.current = { key, lids }
     },
     [
       backend,
@@ -110,10 +94,10 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
     ],
   )
 
-  // reset update tracker when model changes
+  // start over when the model changes
   useEffect(() => {
     return () => {
-      updateTracker.current.clear()
+      updatedLayers.current = undefined
       latestSampleIdx.current = -1
       source?.reset() // e.g. new LoRA adapter: same model, new outputs
     }
@@ -130,6 +114,22 @@ export function ActivationUpdater({ layers }: { layers: NeuronLayer[] }) {
   }, [currSample, currFocusIdx, requestUpdate, maybeUpdate, hasRendered])
 
   return null
+}
+
+interface LayersToUpdateOptions {
+  updated?: Set<NeuronLayer["lid"]> // already show the current sample
+  focusIdx?: number // only this layer is shown (flat view)
+  isNextToken?: boolean
+}
+
+export function getLayersToUpdate(
+  layers: NeuronLayer[],
+  { updated, focusIdx, isNextToken }: LayersToUpdateOptions,
+) {
+  // nextToken: the next word suggestions (TextArea) need the output layer even if another layer is focussed
+  const isNeeded = (l: NeuronLayer) =>
+    focusIdx === undefined || l.index === focusIdx || (!!isNextToken && l.layerPos === "output")
+  return layers.filter((l) => isNeeded(l) && !updated?.has(l.lid))
 }
 
 function useFlatViewFocussed() {
