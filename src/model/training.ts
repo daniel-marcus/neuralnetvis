@@ -10,13 +10,14 @@ import { getDs, getModel, isDebug } from "@/store"
 import type { Dataset, DbBatch } from "@/data"
 import { isLoraDs, trainLora, useLora } from "./lora/training"
 
-export function useTraining(model?: tf.LayersModel, ds?: Dataset) {
+// hasKey: start and stop with a key
+export function useTraining(model?: tf.LayersModel, ds?: Dataset, hasKey = true) {
   const isTraining = useSceneStore((s) => s.isTraining)
   const toggleTraining = useSceneStore((s) => s.toggleTraining)
   const batchCount = useSceneStore((s) => s.batchCount)
   const config = useSceneStore((s) => s.trainConfig)
   const isActive = useSceneStore((s) => s.isActive)
-  useKeyCommand("t", toggleTraining, isActive)
+  useKeyCommand("t", toggleTraining, isActive && hasKey)
   const resetTrainCounts = useSceneStore((s) => s.resetTrainCounts)
   useEffect(() => resetTrainCounts(), [model, resetTrainCounts])
   useLora(ds)

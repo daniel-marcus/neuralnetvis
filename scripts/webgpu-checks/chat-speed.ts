@@ -2,6 +2,7 @@ import * as tf from "@tensorflow/tfjs"
 import * as THREE from "three/webgpu"
 import { BrowserBackend } from "@/agent/backends/browser"
 import { loadCodec } from "@/agent/backends/codec"
+import { gpt2Format, tinyStoriesFormat } from "@/agent/backends/completion-format"
 import { lfm2Format } from "@/agent/backends/lfm2-template"
 import { lfm3Format } from "@/agent/backends/lfm3-template"
 import { TfjsTokenModel } from "@/agent/backends/tfjs"
@@ -14,10 +15,11 @@ import { isWebGPUBackend } from "@/utils/webgpu"
 import { createLayers } from "./scene-checks"
 import type { Log } from "./checks"
 
-// tokens per second of LFM3-1.7B (or LFM2.5-350M) with the real weights and the backend of the chat (without its UI):
+// tokens per second of LFM3-1.7B (or another one of MODELS) with the real weights and the backend of the chat, without
+// its UI:
 // pnpm test:webgpu chat (the current MATVEC_CONFIG)
 // pnpm test:webgpu chat tap (without and with writing all layers into the buffers of the scene, not rendered)
-// pnpm test:webgpu chat tap lfm2.5
+// pnpm test:webgpu chat tap lfm2.5 (or gpt2, tinystories)
 // pnpm test:webgpu chat 8/1/128 8/4/128 (compares configs: threadsPerRow/rowsPerThread/threads)
 
 const HUGGING_FACE = "https://huggingface.co/"
@@ -25,14 +27,27 @@ const PROMPT = "Explain in detail how a transformer language model generates tex
 const NUM_TOKENS = 256
 const NUM_ROUNDS = 6
 
-const LFM2 = {
-  key: "lfm2.5-350m",
-  options: { name: "LFM2.5-350M", format: lfm2Format, contextLength: 2048 },
+const MODELS = {
+  "lfm2.5": {
+    key: "lfm2.5-350m",
+    options: { name: "LFM2.5-350M", format: lfm2Format, contextLength: 2048 },
+  },
+  lfm3: {
+    key: "lfm3-1.7b",
+    options: { name: "LFM3-1.7B", format: lfm3Format, contextLength: 32768 },
+  },
+  gpt2: {
+    key: "gpt2",
+    options: { name: "GPT-2", format: gpt2Format, contextLength: 256 },
+  },
+  tinystories: {
+    key: "tinystories",
+    options: { name: "TinyStories-3M", format: tinyStoriesFormat, contextLength: 256 },
+  },
 } as const
-const LFM3 = {
-  key: "lfm3-1.7b",
-  options: { name: "LFM3-1.7B", format: lfm3Format, contextLength: 32768 },
-} as const
+type ModelArg = keyof typeof MODELS
+
+const isModelArg = (arg: string): arg is ModelArg => arg in MODELS
 
 const isConfigArg = (arg: string) => /^\d+\/\d+\/\d+$/.test(arg)
 
@@ -65,7 +80,7 @@ async function createTap(model: tf.LayersModel) {
   return new SceneTap(model, createLayers(model), renderer.backend)
 }
 
-async function loadModel({ key, options }: typeof LFM2 | typeof LFM3) {
+async function loadModel({ key, options }: (typeof MODELS)[ModelArg]) {
   const restore = useLocalModelFiles()
   try {
     const modelDef = getModelDef(key)!
@@ -87,7 +102,7 @@ const median = (values: number[]) => {
 export async function measureChat(log: Log, parts: string[]) {
   const configArgs = parts.filter(isConfigArg)
   const withTap = parts.includes("tap")
-  const modelInfo = parts.includes("lfm2.5") ? LFM2 : LFM3
+  const modelInfo = MODELS[parts.find(isModelArg) ?? "lfm3"]
   log(`[speed: answers of ${modelInfo.options.name} in the chat]`)
   const current = { ...MATVEC_CONFIG }
   const matVecConfigs = configArgs.length ? configArgs.map(parseConfig) : [current]

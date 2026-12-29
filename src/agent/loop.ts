@@ -71,7 +71,7 @@ export async function* runAgent(
     }
     retries = 0
 
-    const error = getResultError(result)
+    const error = backend.isCompletion ? result.error : getResultError(result)
     if (error) yield { type: "error", message: error }
     const { toolCalls = [] } = result.message
     if (error || signal?.aborted || !toolCalls.length) return

@@ -20,7 +20,13 @@ import { DropZone } from "./drop-zone"
 import { getMentionMenu } from "./mention-menu"
 import { loadModel, sendMessage, stop } from "./session"
 import { getSplitUrl, useIsSplit } from "./split"
-import { canThink, getBrowserModel, getChatOptions, type BrowserModel } from "@/store/chat"
+import {
+  canThink,
+  getBrowserModel,
+  getChatOptions,
+  isCompletionModel,
+  type BrowserModel,
+} from "@/store/chat"
 
 const MENU_ID = "chat-menu"
 
@@ -367,14 +373,15 @@ function StatusLine() {
   const isThinkingOff = useGlobalStore(
     (s) => s.chat.options.thinking === false && canThink(s.chat.modelName),
   )
+  const isCompletion = isCompletionModel(modelName)
   const numTools = getActiveTools(modelName, toolSwitches).length
   const parts = [
     modelName,
     `${contextTokens}${contextLength ? `/${contextLength}` : ""} tokens`,
-    `${numTools} ${numTools === 1 ? "tool" : "tools"}`,
+    !isCompletion && `${numTools} ${numTools === 1 ? "tool" : "tools"}`,
     `temperature ${temperature}`,
     isThinkingOff && "thinking off",
-    systemPrompt && "system prompt",
+    !isCompletion && systemPrompt && "system prompt",
     folderName && `folder ${folderName}`,
   ]
   return <Hint>{parts.filter(Boolean).join(" · ")}</Hint>

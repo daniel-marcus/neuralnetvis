@@ -11,6 +11,7 @@ import {
   canThink,
   getBrowserModel,
   getChatOptions,
+  isCompletionModel,
   type BrowserModel,
 } from "@/store/chat"
 import { getActiveTools, isToolActive } from "./active-tools"
@@ -44,6 +45,9 @@ interface Command {
 
 const BUSY_NOTICE = "wait for the answer or stop it with Esc first"
 
+const getCompletionNotice = (modelName: string) =>
+  `not for ${modelName}, it only continues your text`
+
 const LOOK_FOR_OLLAMA = "ollama" // option of /model
 
 const SETTINGS = {
@@ -60,10 +64,12 @@ const commands: Record<string, Command> = {
     getOptions: () => {
       const { modelName, isOllamaEnabled, ollamaModels } = getChat()
       const models = [
-        ...BROWSER_MODELS.map(({ name, downloadSize }) => ({
-          name,
-          note: `in your browser (${downloadSize})`,
-        })),
+        ...BROWSER_MODELS.filter((m) => !m.isHidden || m.name === modelName).map(
+          ({ name, downloadSize, isCompletion }) => ({
+            name,
+            note: `in your browser (${downloadSize})${isCompletion ? ", only continues texts" : ""}`,
+          }),
+        ),
         ...ollamaModels.map(({ name, isRemote }) => ({
           name,
           note: isRemote ? "Ollama, in the cloud" : "Ollama",
@@ -98,7 +104,8 @@ const commands: Record<string, Command> = {
     usage: "/system [prompt | none]",
     description: "edit the system prompt",
     run: (arg) => {
-      const { systemPrompt, update, note, notify } = getChat()
+      const { systemPrompt, modelName, update, note, notify } = getChat()
+      if (isCompletionModel(modelName)) return notify(getCompletionNotice(modelName))
       if (!arg) {
         if (!systemPrompt) notify(<Hint>no system prompt yet, type one:</Hint>)
         return `/system ${systemPrompt}`
@@ -112,8 +119,10 @@ const commands: Record<string, Command> = {
     usage: "/tools [name]",
     description: "switch the tools on or off",
     staysOpen: true,
+    emptyNotice: "this model can't use tools, it only continues your text",
     getOptions: () => {
       const { modelName, toolSwitches } = getChat()
+      if (isCompletionModel(modelName)) return []
       return builtInTools.map((tool) => {
         const isOn = isToolActive(tool, modelName, toolSwitches)
         return {
@@ -133,6 +142,7 @@ const commands: Record<string, Command> = {
     },
     run: (arg) => {
       const { modelName, toolSwitches, update, note, notify } = getChat()
+      if (isCompletionModel(modelName)) return notify(getCompletionNotice(modelName))
       const tool = builtInTools.find((t) => t.name === arg)
       if (!tool) return notify(`no such tool: ${arg}`)
       const switches = { ...toolSwitches, [arg]: !isToolActive(tool, modelName, toolSwitches) }

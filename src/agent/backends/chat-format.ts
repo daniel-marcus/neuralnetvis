@@ -11,9 +11,11 @@ export interface ChatFormat {
   parseToolCalls: (output: string, tools?: ToolDef[]) => { calls: ToolCall[]; error?: string }
   // special tokens in the answer
   end: string
-  callStart: string
-  callEnd: string
+  callStart?: string // only for models with tools
+  callEnd?: string
   // Only for models that think before the answer: answerStart starts the thinking, this token ends it.
   // The thinking of earlier turns is not part of the prompt
   thinkingEnd?: string
+  // Not a chat model, it continues a text: each message starts a new one, without tools and system prompt
+  isCompletion?: boolean
 }

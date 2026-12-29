@@ -77,6 +77,7 @@ export interface ChatBackend {
   name: string
   contextLength?: number
   supportsTools?: boolean // false: ignores them (default: true)
+  isCompletion?: boolean // continues a text instead of answering: it may end anywhere
   chat: (request: ChatRequest) => AsyncGenerator<ChatChunk, void>
 }
 

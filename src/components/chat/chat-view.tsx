@@ -5,7 +5,7 @@ import { Hint } from "./commands"
 import { ChatDock } from "./chat-dock"
 import { closeSession, openSession } from "./session"
 import { TurnView } from "./turn-view"
-import { getBrowserModel, type BrowserModel, type ChatItem } from "@/store/chat"
+import { getBrowserModel, isCompletionModel, type BrowserModel, type ChatItem } from "@/store/chat"
 import type { ChatResult } from "@/agent/types"
 
 // the conversation, with everything else in the dock below
@@ -17,6 +17,7 @@ export function ChatView({ splitModel }: { splitModel?: BrowserModel }) {
   const inputRef = useRef<HTMLDivElement>(null)
   const { scrollRef, scrollToBottom, onScroll } = useAutoScroll()
   useSession(splitModel)
+  const isCompletion = isCompletionModel(modelName)
   return (
     <Screen
       scrollRef={scrollRef}
@@ -26,10 +27,14 @@ export function ChatView({ splitModel }: { splitModel?: BrowserModel }) {
       footer={<ChatDock inputRef={inputRef} onSubmitted={scrollToBottom} />}
     >
       <div>
-        Chat with {modelName},{" "}
+        {isCompletion ? "Write" : "Chat"} with {modelName},{" "}
         {getBrowserModel(modelName) ? "right in your browser" : "served by Ollama"}
       </div>
-      <Hint>type a message, drop text files to attach them, or / to see available commands</Hint>
+      <Hint>
+        {isCompletion
+          ? "type the start of a text, the model continues it. Or / to see available commands"
+          : "type a message, drop text files to attach them, or / to see available commands"}
+      </Hint>
       {withPreviousResults(items).map(({ item, previous }) =>
         item.type === "turn" ? (
           <TurnView key={item.id} turn={item.turn} previous={previous} showTrace={showTraces} />

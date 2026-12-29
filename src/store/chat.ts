@@ -7,7 +7,10 @@ import type { ChatOptions, Message } from "@/agent/types"
 import type { ModelKey } from "@/model/models"
 
 // These run in the browser, any other model with Ollama (names with a tag: name:tag)
-export type BrowserModelKey = Extract<ModelKey, "lfm2.5-350m" | "lfm3-1.7b">
+export type BrowserModelKey = Extract<
+  ModelKey,
+  "lfm2.5-350m" | "lfm3-1.7b" | "gpt2" | "tinystories"
+>
 
 export interface BrowserModel {
   key: BrowserModelKey
@@ -17,7 +20,12 @@ export interface BrowserModel {
   contextLength: number
   options: ChatOptions
   canThink?: boolean // before the answer, see /thinking
+  isCompletion?: boolean // continues a text, see ChatFormat
+  isHidden?: boolean // not listed in /model, only useful next to its scene
 }
+
+// up to the end of the context. As in the text area: the most likely tokens would soon repeat themselves
+const COMPLETION_OPTIONS: ChatOptions = { temperature: 0.8, topP: 0.9, maxTokens: 256 }
 
 export const BROWSER_MODELS: BrowserModel[] = [
   {
@@ -38,11 +46,32 @@ export const BROWSER_MODELS: BrowserModel[] = [
     options: { temperature: 0.1, topP: 1, repetitionPenalty: 1.1, maxTokens: 2048 },
     canThink: true,
   },
+  {
+    key: "gpt2",
+    name: "GPT-2",
+    downloadSize: "548 MB",
+    gpuMemory: "0.6 GB",
+    contextLength: 256, // as in the scene, the original model has 1024
+    options: COMPLETION_OPTIONS,
+    isCompletion: true,
+  },
+  {
+    key: "tinystories",
+    name: "TinyStories-3M",
+    downloadSize: "12 MB",
+    gpuMemory: "0.1 GB",
+    contextLength: 256,
+    options: COMPLETION_OPTIONS,
+    isCompletion: true,
+    isHidden: true,
+  },
 ]
 export const DEFAULT_MODEL = BROWSER_MODELS[0]
 
 export const getBrowserModel = (name: string) =>
   BROWSER_MODELS.find((m) => m.name.toLowerCase() === name.toLowerCase())
+
+export const isCompletionModel = (modelName: string) => !!getBrowserModel(modelName)?.isCompletion
 
 // Ollama: depends on the model, not known here
 export const canThink = (modelName: string) => {

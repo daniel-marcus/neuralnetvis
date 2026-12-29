@@ -105,6 +105,7 @@ const models = defineModels({
     version: "2.0", // TinyStories-3M (1.0: TinyStories-1M)
     sourceUrl: "https://huggingface.co/roneneldan/TinyStories-3M",
     lazyLoadWeights: true,
+    isShared: true,
   },
   gpt2: {
     key: "gpt2",
@@ -113,6 +114,7 @@ const models = defineModels({
     version: "2.0", // 1.0: weights in the repo, <|endoftext|> = 0
     sourceUrl: "https://huggingface.co/openai-community/gpt2",
     lazyLoadWeights: true,
+    isShared: true,
     safetensors: {
       url: "https://huggingface.co/openai-community/gpt2/resolve/607a30d783dfa663caf39e06633721c8d4cfcd7e/model.safetensors",
       mapper: "gpt2",

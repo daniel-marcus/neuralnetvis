@@ -25,13 +25,15 @@ type Phase = "thinking" | "text" | "toolCall" // of an answer
 export class BrowserBackend implements ChatBackend {
   name: string
   contextLength: number
+  supportsTools: boolean
+  isCompletion: boolean
   // The answers' tokens as they were generated: encoding their text again could give other tokens, then the
   // KV cache would start over. Messages from elsewhere (or copies) are encoded with the template
   private generated = new WeakMap<Message, number[]>()
   private format: ChatFormat
   private endToken: number
-  private callStart: number
-  private callEnd: number
+  private callStart?: number
+  private callEnd?: number
   private thinkingEnd?: number
 
   constructor(
@@ -42,10 +44,12 @@ export class BrowserBackend implements ChatBackend {
     this.name = name
     this.contextLength = contextLength
     this.format = format
+    this.isCompletion = !!format.isCompletion
+    this.supportsTools = !format.isCompletion
     const getToken = (text: string) => codec.encode(text)[0]
     this.endToken = getToken(format.end)
-    this.callStart = getToken(format.callStart)
-    this.callEnd = getToken(format.callEnd)
+    if (format.callStart) this.callStart = getToken(format.callStart)
+    if (format.callEnd) this.callEnd = getToken(format.callEnd)
     if (format.thinkingEnd) this.thinkingEnd = getToken(format.thinkingEnd)
   }
 
@@ -60,6 +64,10 @@ export class BrowserBackend implements ChatBackend {
     const prompt = [...this.encodePrompt(messages, tools), ...prefill]
     const space = this.contextLength - prompt.length
     if (space <= 0) {
+      if (this.isCompletion) {
+        const maxLength = this.contextLength - 1
+        throw new Error(`the text is too long (${prompt.length} of max. ${maxLength} tokens)`)
+      }
       throw new Error(`context is full (${prompt.length} of ${this.contextLength} tokens)`)
     }
     const cachedTokens = this.model.countCached(prompt)
@@ -143,8 +151,9 @@ export class BrowserBackend implements ChatBackend {
     return this.format.parseToolCalls(this.codec.decode(tokens.slice(start)), tools)
   }
 
-  private encodePrompt(messages: Message[], tools?: ToolDef[]) {
+  private encodePrompt(allMessages: Message[], tools?: ToolDef[]) {
     const { renderSystem, renderMessage, answerStart, thinkingEnd } = this.format
+    const messages = this.isCompletion ? allMessages.slice(-1) : allMessages
     const lastQuestion = messages.findLastIndex((m) => m.role === "user")
     const [first] = messages
     const systemPrompt = first?.role === "system" ? first.content : undefined

@@ -1,6 +1,7 @@
 import * as tf from "@tensorflow/tfjs"
 import { BrowserBackend } from "@/agent/backends/browser"
 import { loadCodec, type TokenCodec } from "@/agent/backends/codec"
+import { gpt2Format, tinyStoriesFormat } from "@/agent/backends/completion-format"
 import { lfm2Format } from "@/agent/backends/lfm2-template"
 import { lfm3Format } from "@/agent/backends/lfm3-template"
 import { loadOllamaBackend } from "@/agent/backends/ollama"
@@ -54,6 +55,8 @@ const getChat = () => useGlobalStore.getState().chat
 const FORMATS: Record<BrowserModelKey, ChatFormat> = {
   "lfm2.5-350m": lfm2Format,
   "lfm3-1.7b": lfm3Format,
+  gpt2: gpt2Format,
+  tinystories: tinyStoriesFormat,
 }
 
 // Loads the model, if it doesn't have to be downloaded first. sceneModel: next to its scene, with the same model.

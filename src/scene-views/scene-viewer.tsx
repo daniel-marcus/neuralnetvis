@@ -45,7 +45,7 @@ function SceneViewerInner(props: SceneViewerProps) {
   const isSplit = useIsSplit() && isActive
   useSceneSession(isSplit)
   const model = useModel(ds)
-  useTraining(model, ds)
+  useTraining(model, ds, !isSplit) // split: the chat uses the model
   useFreeGpuMemory(isActive)
   const view = useSceneStore((s) => s.view)
   const visIsLocked = useSceneStore((s) => s.vis.isLocked)

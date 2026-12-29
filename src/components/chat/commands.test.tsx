@@ -168,6 +168,27 @@ describe("/tools", () => {
   })
 })
 
+describe("completion models", () => {
+  test("are only listed if they are not hidden, or the current one", () => {
+    expect(getValues("", "/model")).toContain("GPT-2")
+    expect(getValues("", "/model")).not.toContain("TinyStories-3M")
+    update({ modelName: "TinyStories-3M" })
+    expect(getValues("", "/model")).toContain("TinyStories-3M")
+  })
+
+  test("have no tools and no system prompt", () => {
+    update({ modelName: "GPT-2", systemPrompt: "" })
+    for (const command of ["/tools", "/tools bash", "/system abc"]) {
+      update({ notice: undefined })
+      run(command)
+      expect(getNotice()?.[0]).toContain("only continues your text")
+    }
+    expect(getChat().panel).toBeUndefined()
+    expect(getChat().systemPrompt).toBe("")
+    expect(getItems()).toEqual([])
+  })
+})
+
 describe("/set", () => {
   test("asks for the value and changes it", () => {
     expect(run("/set temperature")).toBe("/set temperature ")
