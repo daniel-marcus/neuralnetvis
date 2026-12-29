@@ -7,7 +7,32 @@ updates:
     cooldown:
       default-days: 3
     open-pull-requests-limit: 5
+    groups:
+      deck-gl:
+        patterns:
+          - "@deck.gl/*"
+      tensorflow:
+        patterns:
+          - "@tensorflow/*"
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+      three:
+        patterns:
+          - "three"
+          - "@types/three"
+      tailwind:
+        patterns:
+          - "tailwindcss"
+          - "@tailwindcss/*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "daily"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
