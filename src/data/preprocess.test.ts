@@ -10,7 +10,7 @@ describe("normalizeHandLandmarks", () => {
   let resultBatch: tf.Tensor | undefined
 
   beforeAll(async () => {
-    const { xTrain } = await handPose.loadPreview!()
+    const { xTrain } = await handPose.loadFull!()
     batchInput = tf.tensor(xTrain.data, xTrain.shape)
     singleInput = batchInput.slice([0, 0, 0, 0], [1]).flatten()
     resultSingle = normalizeHandLandmarks(singleInput, handPose.inputDims)

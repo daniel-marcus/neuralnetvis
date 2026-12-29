@@ -51,7 +51,7 @@ describe("getEvaluation", () => {
     model.compile({ optimizer: "adam", loss: "meanSquaredError" })
 
     beforeAll(async () => {
-      await loadAndSaveDsData(autoMpg, true) // only has loadPreview (complete dataset)
+      await loadAndSaveDsData(autoMpg)
     })
 
     it("matches model.evaluate and computes R²", async () => {

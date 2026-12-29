@@ -152,7 +152,7 @@ function getVocabulary(tokenizer: TokenizerType) {
 }
 
 export async function loadAndSaveDsData(dsDef: DatasetDef, isPreview?: boolean) {
-  const load = isPreview ? dsDef.loadPreview : dsDef.loadFull
+  const load = (isPreview && dsDef.loadPreview) || dsDef.loadFull
   if (load) {
     await tf.ready()
     const { xTrain, yTrain, xTest, yTest, xTrainRaw, xTestRaw, xTrainNames, xTestNames } =
@@ -168,7 +168,7 @@ export async function loadAndSaveDsData(dsDef: DatasetDef, isPreview?: boolean) 
 
 function dsDefToDsMeta(dsDef: DatasetDef, isPreview?: boolean): DatasetMeta {
   const { loadPreview, loadFull, ...dsMeta } = dsDef // eslint-disable-line @typescript-eslint/no-unused-vars
-  const loaded = isPreview && !!dsDef.loadFull ? ("preview" as const) : ("full" as const)
+  const loaded = isPreview && !!loadPreview ? ("preview" as const) : ("full" as const)
   return { ...dsMeta, loaded }
 }
 

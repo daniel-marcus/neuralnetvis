@@ -8,7 +8,7 @@ export const californiaHousing: DatasetDef = {
   name: "California Housing",
   task: "regression",
   description: "Predict housing prices",
-  version: new Date("2025-04-02"),
+  version: new Date("2026-12-29"),
   aboutUrl: "https://keras.io/api/datasets/california_housing/",
   inputDims: [8],
   inputLabels: [
@@ -28,7 +28,7 @@ export const californiaHousing: DatasetDef = {
     baseLayer: "/data/california_housing/california.geojson",
   },
   model: getModelDef("california-housing"),
-  loadPreview: loadData,
+  loadFull: loadData,
 }
 
 async function loadData() {

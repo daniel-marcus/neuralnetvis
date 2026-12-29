@@ -8,7 +8,7 @@ export const autoMpg: DatasetDef = {
   name: "Auto MPG",
   task: "regression",
   description: "Predict fuel efficiency",
-  version: new Date("2025-03-26"),
+  version: new Date("2026-12-29"),
   aboutUrl: "https://archive.ics.uci.edu/dataset/9/auto+mpg",
   inputDims: [9],
   inputLabels: [
@@ -24,7 +24,7 @@ export const autoMpg: DatasetDef = {
   ],
   outputLabels: ["miles_per_gallon"],
   model: getModelDef("auto-mpg"),
-  loadPreview: loadData,
+  loadFull: loadData,
 }
 
 async function loadData() {

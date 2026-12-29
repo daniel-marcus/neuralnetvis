@@ -15,7 +15,7 @@ function getMobileNet(res: MobileNetRes, targetDevice: DatasetDef["targetDevice"
     isModelDs: true,
     targetDevice,
     description: `Google's MobileNetV2, trained on ImageNet data (${res}x${res}x3)`,
-    version: new Date("2025-09-26"),
+    version: new Date("2026-12-29"),
     aboutUrl: "https://keras.io/api/applications/mobilenet/#mobilenetv2-function", // "https://www.image-net.org/",
     inputDims: [res, res, 3],
     preprocessFunc: "normalizeImageSigned",
@@ -26,7 +26,7 @@ function getMobileNet(res: MobileNetRes, targetDevice: DatasetDef["targetDevice"
     model: getModelDef(`mobilenet-v2-${res}`),
     sampleViewer: true,
     showAddImgBtn: true,
-    loadPreview: async () => {
+    loadFull: async () => {
       // TODO: prepare
       const imgUrls = [
         "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c7/Tabby_cat_with_blue_eyes-3336579.jpg/500px-Tabby_cat_with_blue_eyes-3336579.jpg",

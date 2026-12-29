@@ -8,7 +8,7 @@ const outputLabels = ["👍", "👌", "🤘"]
 export const handPose: DatasetDef = {
   key: "hand-pose",
   name: "Hand Pose",
-  version: new Date("2025-05-16"),
+  version: new Date("2026-12-29"),
   task: "classification",
   isModelDs: true,
   sampleViewer: true,
@@ -24,7 +24,7 @@ export const handPose: DatasetDef = {
     processor: "handPose",
   },
   model: getModelDef("hand-pose"),
-  loadPreview: async () => {
+  loadFull: async () => {
     const [xTrain, yTrain] = await fetchMultipleNpzWithProgress(
       ["/data/hand-pose/x_train.npz", "/data/hand-pose/y_train.npz"],
       true,

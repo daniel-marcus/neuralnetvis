@@ -5,6 +5,7 @@ import { getSample } from "./sample"
 import { getSamplesAsBatch } from "@/model/training"
 import { getAll } from "./db"
 import { fetchMultipleNpzWithProgress } from "./npy-loader"
+import { autoMpg } from "./datasets/auto-mpg"
 import { tweets } from "./datasets/tweets"
 import type { Dataset, DatasetDef, DbBatch, StoreMeta } from "./types"
 import { getData } from "./db"
@@ -23,6 +24,23 @@ describe("loadAndSaveDsData", () => {
     expect(storedXs).toEqual(Array.from(xTrain.data))
     expect(storedYs).toEqual(Array.from(yTrain.data))
     expect(storedYs).toHaveLength(numSamples * length)
+  })
+
+  it.each([
+    ["as a tile", true],
+    ["opened directly", false],
+  ])("loads the full data of a dataset without a preview: %s", async (_, isPreview) => {
+    const dsDef = { ...autoMpg, key: `no_preview_test_${isPreview}` }
+    const ds = await getDsFromDef(dsDef, isPreview)
+    expect(ds.loaded).toBe("full")
+    expect(ds.train.totalSamples).toBe(314)
+    expect(ds.test.totalSamples).toBeGreaterThan(0)
+  })
+
+  it("loads only the preview for tiles, if there is one", async () => {
+    const ds = await getDsFromDef({ ...tweets, key: "preview_test" }, true)
+    expect(ds.loaded).toBe("preview")
+    expect(ds.train.totalSamples).toBe(100)
   })
 })
 

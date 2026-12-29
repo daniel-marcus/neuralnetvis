@@ -42,8 +42,8 @@ interface DrawOptions {
 }
 
 export interface DatasetDef extends Omit<DatasetMeta, "loaded"> {
-  loadPreview?: DatasetLoader
   loadFull?: DatasetLoader
+  loadPreview?: DatasetLoader // fewer samples for the tiles, if loadFull is too large
 }
 
 export type PreprocessFuncDef = <T extends Tensor<Rank>>(
