@@ -3,7 +3,7 @@
 import { lazy, Suspense } from "react"
 import { usePathname } from "next/navigation"
 import { CHAT_PATH } from "../terminal"
-import { useIsSplit } from "./split"
+import { useIsSplit, useKeepModel } from "./split"
 import { SplitBar } from "./split-bar"
 
 const ChatView = lazy(() => import("./chat-view").then((m) => ({ default: m.ChatView })))
@@ -12,6 +12,7 @@ const ChatView = lazy(() => import("./chat-view").then((m) => ({ default: m.Chat
 export function Chat() {
   const pathname = usePathname()
   const isSplit = useIsSplit()
+  useKeepModel()
   if (pathname !== CHAT_PATH && !isSplit) return null
   return (
     <>

@@ -2,10 +2,11 @@ import { useEffect, useCallback, useContext, useTransition, useState, useRef } f
 import * as tf from "@tensorflow/tfjs"
 import { SceneContext, useGlobalStore, setStatus, useSceneStore, clearStatus } from "@/store"
 import { freeAllUnusedGpuBuffers } from "./free-gpu-buffers"
-import { isModelSupported, loadPretrained } from "./load-pretrained"
+import { isModelSupported } from "./load-pretrained"
 import { isModelCached, removeLegacyCache } from "./model-cache"
 import { canUsePackedWeights } from "./packed/packed"
 import { withPlaceholders } from "./packed/placeholder"
+import { borrowModel, returnModel, returnSharedModel } from "./shared-model"
 import { ExtLink } from "@/components/ui-elements/buttons"
 import { useHasLesson } from "@/components/lesson"
 import { getErrorMessage } from "@/utils/error"
@@ -74,13 +75,14 @@ function useModelCreate(ds?: Dataset) {
         if (isPreview && previewDsKey.current === ds.key) return // still there, e.g. download cancelled
         const pt = await getPretrained(ds, isPreview, { signal, onCancel })
         if (signal.aborted) {
-          pt.model?.dispose()
-          return freeAllUnusedGpuBuffers()
+          if (pt.model) returnModel(pt.model)
+          return
         }
         // failed (see the status): the preview stays, if there is one, with the button to try again
         if (!pt.model) return setLoadWeights(false)
         if (pt.tokenizer) scene.setState({ ds: { ...ds, ...pt.tokenizer }, skipModelCreate: true })
         previewDsKey.current = pt.loadState === "no-weights" ? ds.key : undefined
+        if (pt.model === scene.getState().model) return returnModel(pt.model) // shared, already borrowed
         setModel(pt.model, pt.loadState, true)
       } else {
         previewDsKey.current = undefined
@@ -141,7 +143,7 @@ async function getPretrained(
     const tokenizerPromise =
       tokenizerUrl && !ds.tokenizer ? loadTokenizer(ds, signal) : Promise.resolve(undefined)
     tokenizerPromise.catch(() => {}) // handled below, if the model doesn't fail first
-    const model = await loadPretrained(modelDef, {
+    const model = await borrowModel(modelDef, {
       signal,
       onProgress: (loaded, total) =>
         setStatus(
@@ -156,8 +158,7 @@ async function getPretrained(
       clearStatus(id)
       return { model, loadState: "full", tokenizer }
     } catch (e) {
-      model.dispose()
-      freeAllUnusedGpuBuffers()
+      returnModel(model)
       throw e
     }
   } catch (e) {
@@ -262,6 +263,7 @@ function useModelDispose(model?: tf.LayersModel, freeGpuMemory?: boolean) {
     return () => {
       try {
         clearStatus(MODEL_STATUS_ID)
+        if (returnSharedModel(model)) return
         model.dispose()
         manuallyDisposeUnusedTensors(model)
         if (freeGpuMemory) freeAllUnusedGpuBuffers()

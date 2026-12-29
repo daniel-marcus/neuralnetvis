@@ -63,6 +63,7 @@ export class TfjsTokenModel implements TokenModel {
   private output: tf.SymbolicTensor
   private hasLogits: boolean
   private tap?: TokenModelTap
+  private replayed?: ReturnType<IncrementalActivations["getTexts"]> // while replay runs, or if it was interrupted
 
   constructor(private model: tf.LayersModel) {
     const logits = getLogits(model)
@@ -73,6 +74,7 @@ export class TfjsTokenModel implements TokenModel {
 
   async *generate(prompt: number[], options: GenerateOptions = {}): AsyncGenerator<number, void> {
     const { maxTokens = DEFAULT_MAX_TOKENS } = options
+    this.replayed = undefined
     if (maxTokens <= 0 || options.signal?.aborted) return
     const useGpu = this.hasLogits && canSampleOnGpu(options)
     yield* useGpu
@@ -146,6 +148,26 @@ export class TfjsTokenModel implements TokenModel {
     this.tap = tap
   }
 
+  // Computes the last text again, to show it with a new tap: the state can't go back to earlier positions. It has the
+  // same state (KV cache) afterwards. Has to be aborted before the next generation. maxTokens: not for longer texts
+  async replay(signal?: AbortSignal, maxTokens = Infinity) {
+    const texts = (this.replayed ??= this.decoder.getTexts())
+    const { text, checkpoint } = texts
+    if (text.length && text.length <= maxTokens && !text.includes(-1)) {
+      this.decoder.reset()
+      if (checkpoint && isStart(checkpoint, text)) {
+        const output = await this.predict(checkpoint, signal, text.length)
+        output?.dispose()
+        if (!output || signal?.aborted) return
+        this.decoder.setCheckpoint()
+      }
+      const output = await this.predict(text, signal)
+      output?.dispose()
+      if (!output || signal?.aborted) return
+    }
+    if (this.replayed === texts) this.replayed = undefined
+  }
+
   countCached(tokens: number[]) {
     return this.decoder.countCached(tokens)
   }
@@ -163,13 +185,14 @@ export class TfjsTokenModel implements TokenModel {
   }
 
   // logits (or probabilities, see hasLogits) of the next token
-  private async predict(tokens: number[], signal?: AbortSignal) {
+  // numTokens: of the whole text, if there are more to come
+  private async predict(tokens: number[], signal?: AbortSignal, numTokens = tokens.length) {
     let end = this.countCached(tokens)
     for (;;) {
       if (this.tap) {
-        const chunk = getTappedChunk(end, tokens.length, this.tap)
+        const chunk = getTappedChunk(end, numTokens, this.tap)
         this.decoder.setTap(chunk.isTapped ? this.tap : undefined)
-        end = chunk.end
+        end = Math.min(chunk.end, tokens.length)
       } else {
         this.decoder.setTap(undefined)
         end = getChunkEnd(end, tokens.length)
@@ -184,6 +207,9 @@ export class TfjsTokenModel implements TokenModel {
     }
   }
 }
+
+const isStart = (start: number[], tokens: number[]) =>
+  start.length > 0 && start.length < tokens.length && start.every((t, i) => t === tokens[i])
 
 async function readAndDispose(output: tf.Tensor) {
   try {

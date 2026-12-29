@@ -242,8 +242,16 @@ async function checkSceneTap(
   await generate(next, 1)
   await compare("another continuation", next, text.length - SEQ_LEN)
 
-  tokenModel.dispose({ keepModel: true })
+  // the scene is opened again: a new tap with empty buffers
   tap.dispose()
+  for (const l of layers) l.page.dispose()
+  const newTap = new SceneTap(model, layers, backend)
+  tokenModel.setTap(newTap)
+  await tokenModel.replay()
+  await compare("replayed", next, next.length - SEQ_LEN)
+
+  tokenModel.dispose({ keepModel: true })
+  newTap.dispose()
   longModel.dispose()
 }
 

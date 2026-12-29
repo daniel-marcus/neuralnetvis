@@ -147,6 +147,14 @@ export class IncrementalActivations {
     this.tap = tap
   }
 
+  // the computed text and the one of the checkpoint
+  getTexts() {
+    return {
+      text: [...this.state.tokens],
+      checkpoint: this.checkpoint && [...this.checkpoint.tokens],
+    }
+  }
+
   // number of tokens that don't have to be computed again
   countCached(tokens: number[]) {
     return this.getReusable(tokens)?.tokens.length ?? 0

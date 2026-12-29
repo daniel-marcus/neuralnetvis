@@ -4,7 +4,7 @@ import { addUserFile, findMentions } from "@/agent/attachments"
 import { files } from "@/agent/files"
 import { useGlobalStore } from "@/store"
 import { isEditable } from "@/utils/key-command"
-import { TERMINAL_PATH } from "../terminal"
+import { CHAT_PATH, TERMINAL_PATH } from "../terminal"
 import {
   getOptionId,
   PromptInput,
@@ -15,10 +15,11 @@ import {
   type SelectOption,
 } from "../tui"
 import { getActiveTools } from "./active-tools"
-import { getMenu, Hint, runCommand } from "./commands"
+import { getMenu, Hint, runCommand, type Navigation } from "./commands"
 import { DropZone } from "./drop-zone"
 import { getMentionMenu } from "./mention-menu"
 import { loadModel, sendMessage, stop } from "./session"
+import { SPLIT_URL, useIsSplit } from "./split"
 import { canThink, getBrowserModel, getChatOptions } from "@/store/chat"
 
 const MENU_ID = "chat-menu"
@@ -59,7 +60,10 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
 
   const isMessage = !panel && !input.startsWith("/")
 
+  const isSplit = useIsSplit()
   const exit = () => router.push(TERMINAL_PATH)
+  const toggleSplit = () => router.push(isSplit ? CHAT_PATH : SPLIT_URL)
+  const navigation = { exit, toggleSplit }
 
   const onChange = (value: string, isTyped: boolean) => {
     setInput(value)
@@ -82,7 +86,7 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
   const onSubmit = (value: string) => {
     update({ notice: undefined })
     onSubmitted()
-    return submit(value, exit)
+    return submit(value, navigation)
   }
 
   const insertMention = (path: string) => {
@@ -103,12 +107,12 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
     const line = command ? `${command} ${value}` : value
     setSelected(value)
     update({ notice: undefined })
-    if (menu?.staysOpen) return void runCommand(line, exit)
+    if (menu?.staysOpen) return void runCommand(line, navigation)
     if (!panel) addHistory(line)
     update({ panel: undefined })
     promptRef.current?.setInput("")
     onSubmitted()
-    const nextLine = runCommand(line, exit)
+    const nextLine = runCommand(line, navigation)
     if (nextLine) promptRef.current?.setInput(nextLine)
   }
 
@@ -258,11 +262,11 @@ async function addFiles(dropped: File[]) {
 }
 
 // returns the next input line, if any
-function submit(value: string, exit: () => void): string | void {
+function submit(value: string, navigation: Navigation): string | void {
   const { model, question, notify, addHistory } = getChat()
   const input = value.trim()
   if (input) addHistory(input)
-  if (input.startsWith("/")) return runCommand(input, exit)
+  if (input.startsWith("/")) return runCommand(input, navigation)
   if (question) {
     if (!input) return
     const option = question.options.find((o) => o.toLowerCase() === input.toLowerCase())
@@ -273,7 +277,7 @@ function submit(value: string, exit: () => void): string | void {
     if (input) void sendMessage(input)
   } else if (model.status === "confirm" || model.status === "error") {
     if (["", "y", "yes"].includes(input.toLowerCase())) void loadModel()
-    else if (["n", "no"].includes(input.toLowerCase())) exit()
+    else if (["n", "no"].includes(input.toLowerCase())) navigation.exit()
     else {
       notify(<Hint>load the model first</Hint>)
       return value

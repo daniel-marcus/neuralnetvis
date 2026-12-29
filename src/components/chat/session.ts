@@ -10,10 +10,10 @@ import { files } from "@/agent/files"
 import { runAgent } from "@/agent/loop"
 import { onQuestion } from "@/agent/questions"
 import { createTurn, reduceTurn } from "@/agent/turn"
-import { loadPretrained } from "@/model/load-pretrained"
 import { fetchTokenizer, isModelCached } from "@/model/model-cache"
 import { getModelDef } from "@/model/models"
-import { useGlobalStore } from "@/store"
+import { borrowModel, hasSharedModel, returnModel } from "@/model/shared-model"
+import { getScene, useGlobalStore } from "@/store"
 import {
   DEFAULT_MODEL,
   getBrowserModel,
@@ -27,7 +27,8 @@ import { showQuestion } from "./question"
 import type { ChatFormat } from "@/agent/backends/chat-format"
 import type { ChatBackend, Message } from "@/agent/types"
 
-// The model of the chat, loaded while /chat is open, and its generations. The conversation is in the store
+// The model of the chat, loaded while the chat is open (/chat or next to the scene), and its generations. The
+// conversation is in the store
 
 const STORAGE_KEY = "chat-model"
 const OLLAMA_STORAGE_KEY = "chat-ollama"
@@ -35,14 +36,19 @@ const OLLAMA_STORAGE_KEY = "chat-ollama"
 onQuestion(showQuestion)
 
 interface Session {
+  modelName: string
   loading?: AbortController
   running?: AbortController
+  replaying?: AbortController
+  model?: tf.LayersModel // borrowed, see closeSession
   tokenModel?: TfjsTokenModel
   backend?: ChatBackend
-  usesSceneModel?: boolean // the scene disposes it
 }
 
-let sceneTap: TokenModelTap | undefined
+const SCENE_MODEL = getBrowserModel("LFM3-1.7B")!
+
+let isInSplit = false
+let sceneTap: { model: tf.LayersModel; tap: TokenModelTap } | undefined
 let session: Session | undefined
 
 const getChat = () => useGlobalStore.getState().chat
@@ -52,62 +58,61 @@ const FORMATS: Record<BrowserModelKey, ChatFormat> = {
   "lfm3-1.7b": lfm3Format,
 }
 
-// loads the model, if it doesn't have to be downloaded first
-export async function openSession() {
-  const { update } = getChat()
-  const current: Session = {}
+// Loads the model, if it doesn't have to be downloaded first. isSplit: next to the scene, with the same model.
+// An open session with this model continues, also during an answer
+export async function openSession(isSplit = false) {
+  isInSplit = isSplit
+  const modelName = isSplit ? SCENE_MODEL.name : readSelectedModel()
+  if (session?.modelName === modelName) return
+  closeSession()
+  const { update, note, items, modelName: prevName } = getChat()
+  if (items.length && modelName !== prevName) note("model", `model: ${modelName}`)
+  const current: Session = { modelName }
   session = current
-  const modelName = readSelectedModel()
   const browserModel = getBrowserModel(modelName)
   update({ modelName, contextLength: browserModel?.contextLength })
   if (!browserModel || readStorage(OLLAMA_STORAGE_KEY)) enableOllama()
   if (!browserModel) return loadModel()
   if (tf.getBackend() !== "webgpu") return update({ model: { status: "unsupported" } })
-  const isCached = await isModelCached(getModelDef(browserModel.key)!)
+  const modelDef = getModelDef(browserModel.key)!
+  const isCached = hasSharedModel(modelDef) || (await isModelCached(modelDef))
   if (session !== current) return
   if (isCached) await loadModel()
   else update({ model: { status: "confirm" } })
 }
 
-// split view: with the model that the scene has already loaded
-export async function openSceneSession(model: tf.LayersModel) {
-  closeSession()
-  const { update } = getChat()
-  const browserModel = SCENE_MODEL
-  const loading = new AbortController()
-  const tokenModel = new TfjsTokenModel(model)
-  tokenModel.setTap(sceneTap)
-  const current: Session = { loading, tokenModel, usesSceneModel: true }
-  session = current
-  const { name, contextLength } = browserModel
-  update({ modelName: name, contextLength, model: { status: "loading" } })
-  try {
-    const codec = await loadCodec(fetchTokenizer(getModelDef(browserModel.key)!, loading.signal))
-    if (session !== current) return
-    current.backend = createBrowserBackend(browserModel, tokenModel, codec)
-    update({ model: { status: "ready" } })
-  } catch (e) {
-    if (session !== current) return
-    console.warn("Failed to load the tokenizer", e)
-    update({ model: { status: "error", message: getErrorMessage(e) } })
-  } finally {
-    current.loading = undefined
-  }
+// shows the computed layers in the scene, also during an answer
+export function setSceneTap(model: tf.LayersModel, tap?: TokenModelTap) {
+  sceneTap = tap && { model, tap }
+  updateTap()
 }
 
-const SCENE_MODEL = getBrowserModel("LFM3-1.7B")!
+function updateTap() {
+  const isSame = !!session?.model && session.model === sceneTap?.model
+  session?.tokenModel?.setTap(isSame ? sceneTap?.tap : undefined)
+  if (isSame) void showConversation()
+}
 
-// shows the computed layers in the scene, also during an answer
-export function setSceneTap(tap?: TokenModelTap) {
-  sceneTap = tap
-  if (session?.usesSceneModel) session.tokenModel?.setTap(tap)
+// ~4 s for 2300 tokens, longer conversations are not worth the wait
+const MAX_REPLAYED_TOKENS = 4096
+
+// A new scene is empty: computes the conversation again, during an answer it's filled with the next tokens
+async function showConversation() {
+  if (!session?.tokenModel || session.running) return
+  session.replaying?.abort()
+  const controller = new AbortController()
+  session.replaying = controller
+  try {
+    await session.tokenModel.replay(controller.signal, MAX_REPLAYED_TOKENS)
+  } catch (e) {
+    if (!controller.signal.aborted) console.warn("Failed to show the conversation in the scene", e)
+  }
 }
 
 // for this and the next sessions, the conversation continues
 export async function selectModel(name: string) {
   if (!session) return // the chat was closed in the meantime
-  if (session.usesSceneModel)
-    return getChat().notify("the split view has only the model of the scene")
+  if (isInSplit) return getChat().notify("the split view has only the model of the scene")
   closeSession()
   writeStorage(STORAGE_KEY, name)
   selectedModel = name
@@ -147,11 +152,13 @@ function writeStorage(key: string, value: string) {
 
 export async function loadModel() {
   const current = session
-  if (!current || current.backend || current.loading || current.usesSceneModel) return
-  const { update, modelName } = getChat()
+  if (!current || current.backend || current.loading) return
+  const { modelName } = current
+  const { update, model: prevState } = getChat()
   const loading = new AbortController()
   current.loading = loading
   update({ model: { status: "loading" } })
+  if (isInSplit && (prevState.status === "confirm" || prevState.status === "error")) loadScene()
   try {
     const browserModel = getBrowserModel(modelName)
     if (!browserModel) {
@@ -161,7 +168,7 @@ export async function loadModel() {
       update({ model: { status: "ready" }, contextLength: backend.contextLength })
       return
     }
-    const { tokenModel, backend } = await loadBrowserBackend(
+    const loaded = await loadBrowserBackend(
       browserModel,
       loading.signal,
       (loadedBytes, totalBytes) => {
@@ -170,9 +177,10 @@ export async function loadModel() {
         }
       },
     )
-    if (loading.signal.aborted) return tokenModel.dispose()
-    current.tokenModel = tokenModel
-    current.backend = backend
+    if (loading.signal.aborted) return disposeModel(loaded)
+    Object.assign(current, loaded)
+    if (isInSplit) selectedModel = modelName // also for /chat, until the page is reloaded
+    updateTap()
     update({ model: { status: "ready" } })
   } catch (e) {
     if (loading.signal.aborted) return
@@ -181,6 +189,12 @@ export async function loadModel() {
   } finally {
     if (current.loading === loading) current.loading = undefined
   }
+}
+
+// the user has confirmed the download, the scene shares it
+function loadScene() {
+  const { modelLoadState, setLoadWeights } = getScene().getState()
+  if (modelLoadState !== "full") setLoadWeights(true)
 }
 
 const createBrowserBackend = (
@@ -197,21 +211,28 @@ async function loadBrowserBackend(
   const modelDef = getModelDef(browserModel.key)!
   const codecPromise = loadCodec(fetchTokenizer(modelDef, signal))
   codecPromise.catch(() => {}) // handled below, if the model doesn't fail first
-  const model = await loadPretrained(modelDef, { signal, onProgress })
+  const model = await borrowModel(modelDef, { signal, onProgress })
   const tokenModel = new TfjsTokenModel(model)
   try {
     const codec = await codecPromise
-    return { tokenModel, backend: createBrowserBackend(browserModel, tokenModel, codec) }
+    return { model, tokenModel, backend: createBrowserBackend(browserModel, tokenModel, codec) }
   } catch (e) {
-    tokenModel.dispose()
+    disposeModel({ model, tokenModel })
     throw e
   }
 }
 
+function disposeModel({ model, tokenModel }: Pick<Session, "model" | "tokenModel">) {
+  tokenModel?.dispose({ keepModel: true })
+  if (model) returnModel(model)
+}
+
 export function closeSession() {
-  session?.loading?.abort()
-  session?.running?.abort()
-  session?.tokenModel?.dispose({ keepModel: session.usesSceneModel })
+  if (!session) return
+  session.loading?.abort()
+  session.running?.abort()
+  session.replaying?.abort()
+  disposeModel(session)
   session = undefined
   getChat().update({ model: { status: "none" } })
 }
@@ -235,6 +256,7 @@ export async function sendMessage(text: string) {
   const { addMessage, addTurn, updateTurn, update } = getChat()
   const controller = new AbortController()
   const current = session
+  current.replaying?.abort()
   current.running = controller
   update({ isRunning: true })
   const id = addTurn(createTurn(text, findMentions(text, files))) // as typed, the model also gets the mentioned files

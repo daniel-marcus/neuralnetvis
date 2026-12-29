@@ -9,14 +9,14 @@ import { getBrowserModel, type ChatItem } from "@/store/chat"
 import type { ChatResult } from "@/agent/types"
 
 // the conversation, with everything else in the dock below
-// isSplit: next to the scene, which opens the session with its model, see useSceneSession
+// isSplit: next to the scene, with the same model
 export function ChatView({ isSplit = false }) {
   const items = useGlobalStore((s) => s.chat.items)
   const showTraces = useGlobalStore((s) => s.chat.showTraces)
   const modelName = useGlobalStore((s) => s.chat.modelName)
   const inputRef = useRef<HTMLDivElement>(null)
   const { scrollRef, scrollToBottom, onScroll } = useAutoScroll()
-  useSession(!isSplit)
+  useSession(isSplit)
   return (
     <Screen
       scrollRef={scrollRef}
@@ -56,11 +56,10 @@ function withPreviousResults(items: ChatItem[]) {
 }
 
 // the model is only in memory while the chat is open: a scene needs the GPU memory for its own
-function useSession(isActive: boolean) {
+function useSession(isSplit: boolean) {
   const backendReady = useGlobalStore((s) => s.backendReady)
   useEffect(() => {
-    if (!backendReady || !isActive) return
-    void openSession()
-    return closeSession
-  }, [backendReady, isActive])
+    if (backendReady) void openSession(isSplit)
+  }, [backendReady, isSplit])
+  useEffect(() => closeSession, []) // not when the view changes
 }

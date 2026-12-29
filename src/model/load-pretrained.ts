@@ -9,7 +9,7 @@ import "./layers" // registers the custom layers
 import type { ModelDef } from "./models"
 import type { SafetensorsMapperName } from "./safetensors"
 
-interface LoadOptions {
+export interface LoadOptions {
   signal?: AbortSignal // cancels the download
   onProgress?: (loadedBytes: number, totalBytes: number) => void
   onInit?: () => void // downloaded, the model is built next

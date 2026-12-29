@@ -55,6 +55,37 @@ describe("TfjsTokenModel", () => {
     expect(await generate(tokenModel, continued, 3)).toEqual(answer)
   })
 
+  it("replays the last text for a new tap and keeps the state", async () => {
+    const tokenModel = new TfjsTokenModel(model)
+    const prompt = text.slice(0, 200)
+    const tokens: number[] = []
+    for await (const t of tokenModel.generate(prompt, { maxTokens: 60, keepPrompt: true }))
+      tokens.push(t)
+    const all = [...prompt, ...tokens]
+    const positions: number[] = []
+    tokenModel.setTap({
+      outputs: [model.layers[1].output as tf.SymbolicTensor],
+      onRows: ({ start, rows }) => {
+        for (let i = 0; i < rows[0].shape[1]!; i++) positions.push(start + i)
+      },
+      numPositions: 100,
+      chunkSize: 32,
+    })
+    await tokenModel.replay(undefined, 100) // too long
+    expect(positions).toEqual([])
+    const controller = new AbortController()
+    const interrupted = tokenModel.replay(controller.signal)
+    controller.abort()
+    await interrupted
+    expect(tokenModel.countCached(all)).toBeLessThan(all.length - 1)
+    positions.length = 0
+    await tokenModel.replay() // the whole text again
+    const numCached = all.length - 1
+    expect(positions).toEqual(Array.from({ length: 100 }, (_, i) => numCached - 100 + i))
+    expect(tokenModel.countCached(all)).toBe(numCached)
+    expect(tokenModel.countCached([...prompt, (tokens[0] + 1) % vocabSize])).toBe(prompt.length)
+  })
+
   it("continues from a kept prompt, also after another answer", async () => {
     const tokenModel = new TfjsTokenModel(model)
     const run = async (prompt: number[], keepPrompt: boolean) => {

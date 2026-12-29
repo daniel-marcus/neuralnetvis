@@ -37,9 +37,9 @@ export function ChatActivations({ layers }: { layers: NeuronLayer[] }) {
       },
       onOutput: (layer, activations) => setActivations({ [layer.index]: { activations } }),
     })
-    setSceneTap(tap)
+    setSceneTap(model, tap)
     return () => {
-      setSceneTap(undefined)
+      setSceneTap(model)
       tap.dispose()
       render.cancel()
     }

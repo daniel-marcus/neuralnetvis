@@ -19,11 +19,16 @@ export const Hint = ({ children }: { children: ReactNode }) => (
   <span className="text-muted">{children}</span>
 )
 
+export interface Navigation {
+  exit: () => void // to the terminal
+  toggleSplit: () => void
+}
+
 interface Command {
   usage: string
   description: string
   // returns the next input line, if any. The arg is only empty if there are no options
-  run: (arg: string, exit: () => void) => string | void
+  run: (arg: string, navigation: Navigation) => string | void
   getOptions?: () => SelectOption[] // args to choose from, shown at the prompt
   onOpen?: () => void // when the options are shown, e.g. to update them
   getFooter?: () => ReactNode // below the options
@@ -263,10 +268,15 @@ const commands: Record<string, Command> = {
       )
     },
   },
+  "/split": {
+    usage: "/split",
+    description: "show or hide what LFM3 computes, next to the chat",
+    run: (_arg, { toggleSplit }) => toggleSplit(),
+  },
   "/exit": {
     usage: "/exit",
     description: "back to the terminal",
-    run: (_arg, exit) => exit(),
+    run: (_arg, { exit }) => exit(),
   },
 }
 
@@ -375,7 +385,7 @@ const isSetting = (name: string): name is keyof typeof SETTINGS => Object.hasOwn
 const getCommand = (name: string) => (Object.hasOwn(commands, name) ? commands[name] : undefined)
 
 // returns the next input line, if any
-export function runCommand(input: string, exit: () => void) {
+export function runCommand(input: string, navigation: Navigation) {
   const [name] = input.split(/\s+/)
   const arg = input.slice(name.length).trim()
   const { update, notify } = getChat()
@@ -383,7 +393,7 @@ export function runCommand(input: string, exit: () => void) {
   if (!command) {
     return notify(`unknown command: ${name}`, <Hint>type /help to see available commands</Hint>)
   }
-  if (arg || !command.getOptions) return command.run(arg, exit)
+  if (arg || !command.getOptions) return command.run(arg, navigation)
   if (command.getOptions().length) update({ panel: name })
   else notify(<Hint>{command.emptyNotice}</Hint>)
 }

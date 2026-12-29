@@ -10,7 +10,8 @@ const { update } = getChat()
 
 const toText = (node: ReactNode) => renderToStaticMarkup(<>{node}</>).replace(/<[^>]+>/g, "")
 
-const run = (input: string) => runCommand(input, () => {})
+const navigation = { exit: () => {}, toggleSplit: () => {} }
+const run = (input: string) => runCommand(input, navigation)
 const getNotice = () => getChat().notice?.map(toText)
 const getItems = () => getChat().items.map((i) => (i.type === "turn" ? "turn" : toText(i.content)))
 const getValues = (input: string, panel?: string) =>
