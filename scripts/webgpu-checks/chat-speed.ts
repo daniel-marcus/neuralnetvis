@@ -1,3 +1,5 @@
+import * as tf from "@tensorflow/tfjs"
+import * as THREE from "three/webgpu"
 import { BrowserBackend } from "@/agent/backends/browser"
 import { loadCodec } from "@/agent/backends/codec"
 import { lfm3Format } from "@/agent/backends/lfm3-template"
@@ -6,10 +8,14 @@ import { loadPretrained } from "@/model/load-pretrained"
 import { fetchTokenizer } from "@/model/model-cache"
 import { getModelDef } from "@/model/models"
 import { MATVEC_CONFIG, type MatVecConfig } from "@/model/packed/programs"
+import { SceneTap } from "@/model/scene-tap"
+import { isWebGPUBackend } from "@/utils/webgpu"
+import { createLayers } from "./scene-checks"
 import type { Log } from "./checks"
 
 // tokens per second of LFM3-1.7B with the real weights and the backend of the chat (without its UI):
 // pnpm test:webgpu chat (the current MATVEC_CONFIG)
+// pnpm test:webgpu chat tap (without and with writing all layers into the buffers of the scene, not rendered)
 // pnpm test:webgpu chat 8/1/128 8/4/128 (compares configs: threadsPerRow/rowsPerThread/threads)
 
 const HUGGING_FACE = "https://huggingface.co/"
@@ -40,14 +46,23 @@ export function useLocalModelFiles() {
   }
 }
 
+async function createTap(model: tf.LayersModel) {
+  const { device } = tf.backend() as unknown as { device: GPUDevice }
+  const renderer = new THREE.WebGPURenderer({ device })
+  await renderer.init()
+  if (!isWebGPUBackend(renderer.backend)) throw new Error("no WebGPU renderer")
+  return new SceneTap(model, createLayers(model), renderer.backend)
+}
+
 async function loadModel() {
   const restore = useLocalModelFiles()
   try {
     const modelDef = getModelDef("lfm3-1.7b")!
     const codec = await loadCodec(fetchTokenizer(modelDef))
-    const model = new TfjsTokenModel(await loadPretrained(modelDef))
+    const layersModel = await loadPretrained(modelDef)
+    const model = new TfjsTokenModel(layersModel)
     const options = { name: "LFM3-1.7B", format: lfm3Format, contextLength: 32768 }
-    return { model, backend: new BrowserBackend(model, codec, options) }
+    return { layersModel, model, backend: new BrowserBackend(model, codec, options) }
   } finally {
     restore()
   }
@@ -59,13 +74,18 @@ const median = (values: number[]) => {
   return (sorted[Math.ceil(half) - 1] + sorted[Math.floor(half)]) / 2
 }
 
-export async function measureChat(log: Log, configArgs: string[]) {
+export async function measureChat(log: Log, configArgs: string[], withTap = false) {
   const current = { ...MATVEC_CONFIG }
-  const configs = configArgs.length ? configArgs.map(parseConfig) : [current]
-  const { model, backend } = await loadModel()
+  const matVecConfigs = configArgs.length ? configArgs.map(parseConfig) : [current]
+  const configs = matVecConfigs.flatMap((config) =>
+    (withTap ? [false, true] : [false]).map((isTapped) => ({ config, isTapped })),
+  )
+  const { layersModel, model, backend } = await loadModel()
+  const tap = withTap ? await createTap(layersModel) : undefined
 
-  const answer = async (config: MatVecConfig, maxTokens: number) => {
+  const answer = async ({ config, isTapped }: (typeof configs)[number], maxTokens: number) => {
     Object.assign(MATVEC_CONFIG, config)
+    model.setTap(isTapped ? tap : undefined)
     const messages = [{ role: "user" as const, content: PROMPT }]
     const options = { temperature: 0, repetitionPenalty: 1.1, maxTokens }
     for await (const chunk of backend.chat({ messages, options }))
@@ -86,16 +106,17 @@ export async function measureChat(log: Log, configArgs: string[]) {
         outputs.add(raw!.output)
       }
     }
-    for (const [i, config] of configs.entries()) {
+    for (const [i, { config, isTapped }] of configs.entries()) {
       const speed = median(speeds[i])
       log(
-        `  ${formatConfig(config)}: ${speed.toFixed(1)} tokens/s (${(1000 / speed).toFixed(1)} ms per token), ` +
+        `  ${formatConfig(config)}${isTapped ? " with tap" : ""}: ${speed.toFixed(1)} tokens/s (${(1000 / speed).toFixed(1)} ms per token), ` +
           `runs: ${speeds[i].map((s) => s.toFixed(1)).join(", ")}`,
       )
     }
     if (outputs.size > 1) log(`  WARNING: ${outputs.size} different answers (temperature 0)`)
   } finally {
     Object.assign(MATVEC_CONFIG, current)
+    tap?.dispose()
     model.dispose()
   }
 }

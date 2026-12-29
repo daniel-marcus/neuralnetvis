@@ -82,6 +82,20 @@ function disposeState({ rows, cache, convInputs }: TextState) {
 const isPrefix = (start: number[], tokens: number[]) =>
   start.length <= tokens.length && start.every((token, i) => token === tokens[i])
 
+// the new positions of a text, see setTap
+export interface TappedRows {
+  start: number // the first new position
+  rows: tf.Tensor[] // [1, T, ...] per tapped output, disposed after the call
+  output: tf.Tensor // the last position of the first requested output [1, 1, ...], disposed after the call
+  tokens: readonly number[] // of the text, incl. the new ones. -1: still on the GPU, replaced as soon as it's known
+}
+
+// receives layer outputs that are computed anyway, e.g. to show them while a text is generated
+export interface Tap {
+  outputs: tf.SymbolicTensor[]
+  onRows: (rows: TappedRows) => void
+}
+
 interface IncrementalOptions {
   // only the last position of the outputs [1, 1, ...] is needed (text generation): the layers that compute each
   // position on its own before a single output, e.g. the projection to the vocabulary, skip the other positions
@@ -108,6 +122,7 @@ export class IncrementalActivations {
   private keepRows: boolean
   private lastOnlyStart?: tf.SymbolicTensor // isLastOnly: only the last position of it is used
   private isDisposed = false
+  private tap?: Tap
 
   constructor(
     private model: tf.LayersModel,
@@ -120,6 +135,16 @@ export class IncrementalActivations {
     if (isLastOnly && outputs.length === 1) this.lastOnlyStart = getPositionwiseStart(outputs[0])
     const unsupported = this.order.find((t) => !isSupported(t))
     if (unsupported) throw new Error(`${unsupported.sourceLayer.getClassName()} not supported`)
+  }
+
+  // From now on, the tap gets the new positions of its outputs. The state doesn't depend on it: it can change with
+  // every token. The layers of lastOnlyStart compute all new positions then
+  setTap(tap?: Tap) {
+    if (tap === this.tap) return
+    if (tap?.outputs.some((o) => !this.order.includes(o))) {
+      throw new Error("the outputs of the tap are not computed")
+    }
+    this.tap = tap
   }
 
   // number of tokens that don't have to be computed again
@@ -199,7 +224,11 @@ export class IncrementalActivations {
 
   // returns the new rows that are not kept. gpuTokens [1, T]: the new tokens, if they are already on the GPU
   private append(newTokens: number[], gpuTokens?: tf.Tensor) {
-    const newRows = this.run(newTokens, gpuTokens)
+    const { tap } = this
+    const start = this.state.tokens.length
+    const allRows = this.run(newTokens, gpuTokens)
+    const newRows = allRows.slice(0, this.outputs.length)
+    const tappedRows = allRows.slice(this.outputs.length)
     const notKept: tf.Tensor[] = []
     for (const [i, output] of this.outputs.entries()) {
       if (!this.keepRows && !this.hasLastRowOnly(output)) {
@@ -218,10 +247,23 @@ export class IncrementalActivations {
       tf.dispose([prev, newRows[i]].filter((t) => !!t))
     }
     this.state.tokens.push(...newTokens)
+    if (tap) {
+      const [output] = this.outputs
+      const last = tf.tidy(() => {
+        const rows = this.state.rows.get(output)!
+        return rows.slice([0, rows.shape[1]! - 1], [1, 1])
+      })
+      try {
+        tap.onRows({ start, rows: tappedRows, output: last, tokens: this.state.tokens })
+      } finally {
+        tf.dispose([last, ...tappedRows])
+      }
+    }
     return notKept
   }
 
-  // the outputs at the new positions [1, T, ...], walks the model graph with only the new tokens
+  // the outputs at the new positions [1, T, ...], then the ones of the tap. Walks the model graph with only the new
+  // tokens
   private run(newTokens: number[], gpuTokens?: tf.Tensor) {
     const offset = this.state.tokens.length
     return tf.tidy(() => {
@@ -240,10 +282,12 @@ export class IncrementalActivations {
               ? this.padCausal(layer, inputs[0])
               : layer.apply(inputs)
         const value = output as tf.Tensor
-        const isCut = symbolic === this.lastOnlyStart
+        const isCut = symbolic === this.lastOnlyStart && !this.tap
         values.set(symbolic, isCut ? value.slice([0, value.shape[1]! - 1], [1, 1]) : value)
       }
-      return this.outputs.map((t) => values.get(t)!)
+      // clone: an output can also be one of the tap, they are disposed separately
+      const tapped = this.tap?.outputs.map((t) => values.get(t)!.clone()) ?? []
+      return [...this.outputs.map((t) => values.get(t)!), ...tapped]
     })
   }
 

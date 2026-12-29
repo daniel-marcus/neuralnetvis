@@ -6,7 +6,7 @@ import {
   MAX_UNUSED_BYTES,
 } from "@/model/free-gpu-buffers"
 import { canSampleOnGpu, GpuSampler } from "@/model/gpu-sampler"
-import { IncrementalActivations } from "@/model/incremental-activations"
+import { IncrementalActivations, type Tap } from "@/model/incremental-activations"
 import type { ChatOptions } from "../types"
 
 // long prompts in chunks: less memory, and the page can render in between
@@ -21,6 +21,24 @@ export function getChunkEnd(numCached: number, numTokens: number) {
   let size = PREFILL_CHUNK
   while (size > 1 && size * (numCached + size) > MAX_CHUNK_SCORES) size /= 2
   return Math.min(numCached + size, numTokens)
+}
+
+// Shows the layer outputs of the last positions during the generation
+export interface TokenModelTap extends Tap {
+  numPositions: number // of a long prompt, only the last ones are tapped: the others are computed at full speed
+  chunkSize: number // tapped positions at once, they need the memory for all outputs
+}
+
+// as getChunkEnd, isTapped: the chunk is for the tap
+export function getTappedChunk(
+  numCached: number,
+  numTokens: number,
+  { numPositions, chunkSize }: Pick<TokenModelTap, "numPositions" | "chunkSize">,
+) {
+  const start = Math.max(numTokens - numPositions, 0)
+  const isTapped = numCached >= start
+  const end = getChunkEnd(numCached, isTapped ? numTokens : start)
+  return { end: isTapped ? Math.min(end, numCached + chunkSize) : end, isTapped }
 }
 
 export interface GenerateOptions extends ChatOptions {
@@ -44,6 +62,7 @@ export class TfjsTokenModel implements TokenModel {
   private decoder: IncrementalActivations
   private output: tf.SymbolicTensor
   private hasLogits: boolean
+  private tap?: TokenModelTap
 
   constructor(private model: tf.LayersModel) {
     const logits = getLogits(model)
@@ -81,6 +100,7 @@ export class TfjsTokenModel implements TokenModel {
         gpuToken = sampler.next(logits)
         logits.dispose()
         const reading = gpuToken.data() // also submits the pending commands
+        this.decoder.setTap(this.tap)
         const next =
           i < maxTokens ? this.decoder.updateWithGpuToken(tokens, gpuToken, this.output) : undefined
         if (next) logits = next.output
@@ -121,6 +141,11 @@ export class TfjsTokenModel implements TokenModel {
     }
   }
 
+  // also during a generation, from the next token on. The output of the tap: the logits of the next token
+  setTap(tap?: TokenModelTap) {
+    this.tap = tap
+  }
+
   countCached(tokens: number[]) {
     return this.decoder.countCached(tokens)
   }
@@ -129,10 +154,11 @@ export class TfjsTokenModel implements TokenModel {
     this.decoder.reset()
   }
 
-  // also disposes the model and frees its GPU memory
-  dispose() {
+  // also disposes the model and frees its GPU memory. keepModel: it's still used elsewhere
+  dispose({ keepModel = false } = {}) {
+    this.tap = undefined
     this.decoder.dispose()
-    this.model.dispose()
+    if (!keepModel) this.model.dispose()
     freeAllUnusedGpuBuffers()
   }
 
@@ -140,7 +166,14 @@ export class TfjsTokenModel implements TokenModel {
   private async predict(tokens: number[], signal?: AbortSignal) {
     let end = this.countCached(tokens)
     for (;;) {
-      end = getChunkEnd(end, tokens.length)
+      if (this.tap) {
+        const chunk = getTappedChunk(end, tokens.length, this.tap)
+        this.decoder.setTap(chunk.isTapped ? this.tap : undefined)
+        end = chunk.end
+      } else {
+        this.decoder.setTap(undefined)
+        end = getChunkEnd(end, tokens.length)
+      }
       const output = this.decoder.update(tokens.slice(0, end), [this.output])?.[0]
       if (!output) throw new Error("Model is disposed")
       if (end === tokens.length) return output

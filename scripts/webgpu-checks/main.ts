@@ -57,7 +57,7 @@ async function run(parts = ["checks", "scene", "sampler", "speed"]) {
   }
   if (parts.includes("chat")) {
     log("[speed: answers of LFM3-1.7B in the chat]")
-    await measureChat(log, parts.filter(isConfigArg))
+    await measureChat(log, parts.filter(isConfigArg), parts.includes("tap"))
   }
   if (parts.includes("prefill")) {
     log("[speed: LFM3-1.7B reads a prompt]")

@@ -1,11 +1,14 @@
 import * as tf from "@tensorflow/tfjs"
 import * as THREE from "three/webgpu"
-import { normalize, normalizeSequence } from "@/data/utils"
+import { normalize, normalizeSequence, SEQUENCE_CONTRAST } from "@/data/utils"
 import { uploadActivations } from "@/model/upload-activations"
 import { RMSNormalization } from "@/model/layers/rms-normalization"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
 import { createActivationSource } from "@/model/activation-source"
 import { SceneActivations } from "@/model/scene-activations"
+import { SceneTap } from "@/model/scene-tap"
+import { getStartSlotIndex } from "@/model/scene-writer"
+import { TfjsTokenModel } from "@/agent/backends/tfjs"
 import { ActivationsPage } from "@/neuron-layers/activations-page"
 import { isWebGPUBackend, type TypedWebGPUBackend } from "@/utils/webgpu"
 import type { NeuronLayer } from "@/neuron-layers"
@@ -15,9 +18,10 @@ import type { Log } from "./checks"
 // forward pass with normalizeSequence. ActivationsPage: relies on private behavior of three.js (its own buffer is used)
 
 const [VOCAB, SEQ_LEN, DIM] = [50, 100, 64]
+const MAX_PAGE_UNITS = (128 * 1024 * 1024) / 4
 
-function createDecoder() {
-  const input = tf.input({ shape: [SEQ_LEN], dtype: "int32" })
+function createDecoder(length = SEQ_LEN) {
+  const input = tf.input({ shape: [length], dtype: "int32" })
   const apply = (layer: tf.layers.Layer, x: tf.SymbolicTensor | tf.SymbolicTensor[]) =>
     layer.apply(x) as tf.SymbolicTensor
   let x = apply(tf.layers.embedding({ inputDim: VOCAB, outputDim: DIM }), input)
@@ -35,17 +39,33 @@ function createDecoder() {
   }
   return tf.model({
     inputs: input,
-    outputs: apply(tf.layers.dense({ units: VOCAB, activation: "softmax" }), x),
+    // a separate softmax layer: TfjsTokenModel samples from the logits on the GPU
+    outputs: apply(
+      tf.layers.activation({ activation: "softmax" }),
+      apply(tf.layers.dense({ units: VOCAB }), x),
+    ),
   })
 }
 
-// the hidden layers in two pages, as in neuron-layers/layers.ts
-function createLayers(model: tf.LayersModel) {
-  const scales = new ActivationsPage(model.layers.length, "check_scales", "activationScales")
-  const hidden = model.layers.slice(1, -1)
-  const getUnits = (l: tf.layers.Layer) => SEQ_LEN * (l.outputShape[2] as number)
-  const half = Math.ceil(hidden.length / 2)
-  return [hidden.slice(0, half), hidden.slice(half)].flatMap((tfLayers, pageIdx) => {
+// the hidden layers in pages, as in neuron-layers/layers.ts
+export function createLayers(model: tf.LayersModel) {
+  const scales = new ActivationsPage(model.layers.length + 1, "check_scales", "activationScales")
+  const seqLen = model.inputs[0].shape[1]!
+  const hidden = model.layers.slice(1, -1).filter((l) => l.getClassName() !== "ZeroPadding1D")
+  const getUnits = (l: tf.layers.Layer) => seqLen * (l.outputShape[2] as number)
+  const total = hidden.reduce((sum, l) => sum + getUnits(l), 0)
+  const maxUnits = Math.min(Math.ceil(total / 2), MAX_PAGE_UNITS) // at least two
+  const pages: tf.layers.Layer[][] = [[]]
+  let pageUnits = 0
+  for (const l of hidden) {
+    if (pageUnits && pageUnits + getUnits(l) > maxUnits) {
+      pages.push([])
+      pageUnits = 0
+    }
+    pages.at(-1)!.push(l)
+    pageUnits += getUnits(l)
+  }
+  return pages.flatMap((tfLayers, pageIdx) => {
     const size = tfLayers.reduce((sum, l) => sum + getUnits(l), 0)
     const page = new ActivationsPage(size, `check_${pageIdx}`, "activations")
     let offset = 0
@@ -141,6 +161,90 @@ async function checkSceneSource(
   check("source: output not requested", isEmpty)
   source.dispose()
   sample.xTensor.dispose()
+}
+
+// the chat generates, the scene shows the last positions of a text that is longer than its buffers
+async function checkSceneTap(
+  model: tf.LayersModel,
+  layers: NeuronLayer[],
+  backend: TypedWebGPUBackend,
+  check: Check,
+) {
+  const longModel = createDecoder(2 * SEQ_LEN)
+  longModel.setWeights(model.getWeights())
+  const reference = tf.model({
+    inputs: longModel.inputs,
+    outputs: layers.map((l) => longModel.layers[l.index].output as tf.SymbolicTensor),
+  })
+  for (const l of layers) l.page.dispose() // empty buffers
+  const shown = { tokens: [] as number[] }
+  const tap = new SceneTap(model, layers, backend, {
+    onText: (tokens) => (shown.tokens = tokens),
+  })
+  const tokenModel = new TfjsTokenModel(model)
+  const generate = async (prompt: number[], maxTokens: number) => {
+    const tokens: number[] = []
+    for await (const token of tokenModel.generate(prompt, { maxTokens, keepPrompt: true }))
+      tokens.push(token)
+    return tokens
+  }
+  const compare = async (name: string, text: number[], start: number) => {
+    const expected = tf.tidy(() => {
+      const padded = [...text, ...Array(2 * SEQ_LEN - text.length).fill(0)]
+      return reference.predict(tf.tensor2d([padded], undefined, "int32")) as tf.Tensor[]
+    })
+    const scales = await readBuffer(
+      backend.device,
+      backend.get(layers[0].scales.attribute)!.buffer!,
+    )
+    const startSlot = scales[getStartSlotIndex(layers[0])]
+    let [maxDiff, maxRest, maxScaleError] = [0, 0, 0]
+    for (const [i, layer] of layers.entries()) {
+      const values = await readBuffer(backend.device, backend.get(layer.page.attribute)!.buffer!)
+      const exp = await expected[i].data()
+      const units = layer.numNeurons / SEQ_LEN
+      let sum = 0
+      for (let row = 0; row < SEQ_LEN; row++) {
+        const slot = (startSlot + row) % SEQ_LEN // as in materials.ts
+        for (let j = 0; j < units; j++) {
+          const value = values[layer.bufferOffset + slot * units + j]
+          const position = start + row
+          if (position < text.length) {
+            maxDiff = Math.max(maxDiff, Math.abs(value - exp[position * units + j]))
+            sum += Math.abs(value)
+          } else maxRest = Math.max(maxRest, Math.abs(value))
+        }
+      }
+      // an estimate from the tokens so far, see SceneWriter
+      const mean = sum / ((text.length - start) * units)
+      const ratio = scales[layer.index] / (SEQUENCE_CONTRAST * mean)
+      maxScaleError = Math.max(maxScaleError, Math.abs(Math.log(ratio)))
+    }
+    tf.dispose(expected)
+    const isOk = maxDiff < 1e-3 && maxRest === 0 && startSlot === start % SEQ_LEN
+    const info = `diff ${maxDiff.toExponential(1)}, rest ${maxRest}, start slot ${startSlot}`
+    check(`tap: ${name}`, isOk, info)
+    check(`tap: scales, ${name}`, maxScaleError < 0.5, `max. log ratio ${maxScaleError.toFixed(2)}`)
+  }
+
+  const prompt = Array.from({ length: 130 }, (_, i) => (i * i + 3) % VOCAB)
+  const expectedAnswer = await generate(prompt, 40)
+  tokenModel.reset()
+  tokenModel.setTap(tap)
+  const answer = await generate(prompt, 40)
+  check("tap: same answer", answer.join() === expectedAnswer.join())
+  const text = [...prompt, ...answer.slice(0, -1)] // the last token was not computed
+  await compare("over the end of the buffer", text, text.length - SEQ_LEN)
+  await new Promise((r) => setTimeout(r, 300)) // the throttled update
+  check("tap: shown tokens", shown.tokens.join() === text.slice(-SEQ_LEN).join())
+  // from the kept prompt: the answer has overwritten the positions up to 68
+  const next = [...prompt, (answer[0] + 1) % VOCAB, 5]
+  await generate(next, 1)
+  await compare("another continuation", next, text.length - SEQ_LEN)
+
+  tokenModel.dispose({ keepModel: true })
+  tap.dispose()
+  longModel.dispose()
 }
 
 export async function runSceneChecks(log: Log) {
@@ -244,6 +348,8 @@ export async function runSceneChecks(log: Log) {
   check("no tensors left per update", tf.memory().numTensors === numTensors)
 
   await checkSceneSource(model, layers, backend, check)
+
+  await checkSceneTap(model, layers, backend, check)
 
   scene.dispose()
   check("disposed", (await scene.update(text)) === undefined)

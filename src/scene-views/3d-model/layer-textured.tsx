@@ -3,6 +3,7 @@ import * as THREE from "three/webgpu"
 import { useNeuronSpacing } from "./layer-instanced"
 import { getTextureMaterial, releaseTextureMaterial } from "./materials"
 import { useLayerActivations } from "@/model/activations"
+import { getStartSlotIndex } from "@/model/scene-writer"
 import { useIsWebGPU } from "@/utils/webgpu"
 import type { NeuronLayer } from "@/neuron-layers/types"
 
@@ -18,6 +19,7 @@ export interface UserDataTextured {
   texHeight: number
   bufferOffset: number // start index in the shared activations storage buffer (WebGPU)
   layerIndex: number // index of the layer's scale, see normalizedActivation in materials.ts
+  startSlotIndex: number // in the scales, see getStartSlotIndex
   actTexture: THREE.DataTexture // for WebGL fallback
 }
 
@@ -127,9 +129,10 @@ function useActivationTexture(layer: TexturedLayerProps) {
       texHeight: texture.image.height,
       bufferOffset: bufferOffset + channelOffset,
       layerIndex: layer.index,
+      startSlotIndex: getStartSlotIndex({ scales }),
       actTexture: texture,
     }),
-    [width, height, channels, texture, bufferOffset, channelOffset, layer.index],
+    [width, height, channels, texture, bufferOffset, channelOffset, layer.index, scales],
   )
 
   const layerActivations = useLayerActivations(layer.index)

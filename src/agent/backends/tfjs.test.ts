@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 import * as tf from "@tensorflow/tfjs"
 import { RotaryGroupQueryAttention } from "@/model/layers/rotary-group-query-attention"
-import { getChunkEnd, pickToken, TfjsTokenModel } from "./tfjs"
+import { TokenWindow } from "@/model/token-window"
+import { getChunkEnd, getTappedChunk, pickToken, TfjsTokenModel } from "./tfjs"
 
 const vocabSize = 11
 const config = { headDim: 4, numQueryHeads: 2, numKeyValueHeads: 1 }
@@ -111,6 +112,107 @@ describe("TfjsTokenModel", () => {
     prefill.abort()
     expect((await next).done).toBe(true)
     expect(tokenModel.countCached(text)).toBeLessThan(length) // after the first chunk
+  })
+})
+
+describe("TfjsTokenModel with a tap", () => {
+  const model = createModel()
+  const longModel = createModel(length + 8)
+  longModel.setWeights(model.getWeights())
+  const hidden = [1, 2, 3].map((i) => model.layers[i].output as tf.SymbolicTensor)
+
+  // copies the rows into JS arrays with the slots of the window, as SceneWriter into GPU buffers
+  function createRecorder(numPositions = 16) {
+    const window = new TokenWindow(numPositions, true)
+    const slots = hidden.map(() => Array<number[] | undefined>(numPositions).fill(undefined))
+    let tokens: readonly number[] = []
+    const starts: number[] = []
+    const onRows = (tapped: { start: number; rows: tf.Tensor[]; tokens: readonly number[] }) => {
+      const { start, rows } = tapped
+      tokens = tapped.tokens
+      starts.push(start)
+      const { parts } = window.write(start, rows[0].shape[1]!)
+      for (const [i, t] of rows.entries()) {
+        const [values] = t.arraySync() as number[][][]
+        for (const { slot, offset, count } of parts)
+          for (let j = 0; j < count; j++) slots[i][slot + j] = values[offset + j]
+      }
+    }
+    // max. difference to a full forward pass with all tokens
+    const getDiff = () =>
+      tf.tidy(() => {
+        const text = tokens.slice(0, window.end)
+        const padded = [...text, ...Array<number>(length + 8 - text.length).fill(0)]
+        const input = tf.tensor2d([padded], undefined, "int32")
+        const outputs = [1, 2, 3].map((i) => longModel.layers[i].output as tf.SymbolicTensor)
+        const expected = tf.model({ inputs: longModel.inputs, outputs }).predict(input)
+        let diff = 0
+        for (const [i, t] of (expected as tf.Tensor[]).entries()) {
+          const [values] = t.arraySync() as number[][][]
+          for (let position = window.start; position < window.end; position++)
+            for (const [j, v] of slots[i][position % numPositions]!.entries())
+              diff = Math.max(diff, Math.abs(v - values[position][j]))
+        }
+        return diff
+      })
+    return { tap: { outputs: hidden, onRows, numPositions, chunkSize: 5 }, window, starts, getDiff }
+  }
+
+  it("gets the last positions of the full context, the answer stays the same", async () => {
+    const expected = await generate(new TfjsTokenModel(model), text, 6)
+    const tokenModel = new TfjsTokenModel(model)
+    const { tap, window, starts, getDiff } = createRecorder()
+    tokenModel.setTap(tap)
+    expect(await generate(tokenModel, text, 6)).toEqual(expected)
+    expect(starts).toEqual([284, 289, 294, 299, 300, 301, 302, 303, 304])
+    expect([window.start, window.end]).toEqual([289, 305])
+    expect(getDiff()).toBeLessThan(1e-5)
+  })
+
+  it("can start and stop during a generation without leaks", async () => {
+    const expected = await generate(new TfjsTokenModel(model), text, 6)
+    const tokenModel = new TfjsTokenModel(model)
+    const { tap, window, getDiff } = createRecorder()
+    await generate(tokenModel, text, 6)
+    tokenModel.reset()
+    const { numTensors } = tf.memory()
+    const tokens: number[] = []
+    for await (const token of tokenModel.generate(text, { maxTokens: 6 })) {
+      tokens.push(token)
+      if (tokens.length === 2) tokenModel.setTap(tap)
+      if (tokens.length === 5) tokenModel.setTap(undefined)
+    }
+    expect(tokens).toEqual(expected)
+    expect([window.start, window.end]).toEqual([301, 304])
+    expect(getDiff()).toBeLessThan(1e-5)
+    tokenModel.reset()
+    expect(tf.memory().numTensors).toBe(numTensors)
+  })
+
+  it("continues from a kept prompt with the positions that are still there", async () => {
+    const tokenModel = new TfjsTokenModel(model)
+    const { tap, window, getDiff } = createRecorder()
+    tokenModel.setTap(tap)
+    const options = { maxTokens: 6, keepPrompt: true }
+    let first: number | undefined
+    for await (const token of tokenModel.generate(text, options)) first ??= token
+    await generate(tokenModel, [...text, (first! + 1) % vocabSize, 4], 1)
+    expect([window.start, window.end]).toEqual([289, 302])
+    expect(getDiff()).toBeLessThan(1e-5)
+  })
+})
+
+describe("getTappedChunk", () => {
+  it("taps only the last positions, in smaller chunks", () => {
+    const tap = { numPositions: 256, chunkSize: 28 }
+    const chunks = []
+    for (let end = 0; end < 1000;) {
+      const chunk = getTappedChunk(end, 1000, tap)
+      chunks.push([chunk.end - end, chunk.isTapped])
+      end = chunk.end
+    }
+    expect(chunks.slice(0, 7)).toEqual([...Array(5).fill([128, false]), [104, false], [28, true]])
+    expect(chunks.at(-1)).toEqual([4, true])
   })
 })
 

@@ -187,7 +187,8 @@ function getModelBuffers(model: tf.LayersModel, modelKey: string, task?: string)
     const page = new ActivationsPage(size, `${key}_activations_${pageIdx}`, "activations")
     for (const { layerIndex, offset } of layers) slots.set(layerIndex, { page, offset })
   })
-  const scales = new ActivationsPage(model.layers.length, `${key}_scales`, "activationScales")
+  // one more for the start slot, see getStartSlotIndex
+  const scales = new ActivationsPage(model.layers.length + 1, `${key}_scales`, "activationScales")
   const buffers = { slots, scales }
   modelCache.set(task, buffers)
   return buffers

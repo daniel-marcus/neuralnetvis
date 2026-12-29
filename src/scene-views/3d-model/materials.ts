@@ -187,7 +187,12 @@ function activationColorTexture(
     )
     */
 
-    const idx = localY.mul(width.mul(channels)).add(localX.mul(channels)).add(channel)
+    // Token models: the rows are the positions of the text in a ring buffer, the first one can be in any slot (see
+    // TokenWindow). Other models: always 0
+    const startSlot = scalesNode.element(objectUniformUint<UserDataTextured>("startSlotIndex"))
+    const row = isWebGPUBackend(backend) ? mod(localY.add(startSlot), height) : localY
+
+    const idx = row.mul(width.mul(channels)).add(localX.mul(channels)).add(channel)
 
     // uint: offsets in a shared buffer page can exceed float precision (2^24)
     const idxWithOffset = idx.toUint().add(objectUniformUint<UserDataTextured>("bufferOffset"))

@@ -31,7 +31,7 @@ export interface NeuronLayer {
   hasColorChannels: boolean
   page: ActivationsPage // activation colors (not reactive), shared by multiple layers, see bufferOffset
   bufferOffset: number // start index of this layer's activations in the page
-  scales: ActivationsPage // one value per layer (at its index), shared by all layers of the model, see materials.ts
+  scales: ActivationsPage // one value per layer (at its index) and the start slot, shared by all layers of the model, see materials.ts
 }
 
 // Types for Neurons
