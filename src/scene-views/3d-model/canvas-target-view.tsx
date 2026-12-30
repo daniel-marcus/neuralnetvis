@@ -1,9 +1,10 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { CanvasTarget, Scene, Vector2 } from "three/webgpu"
-import { useFrame, useThree, createPortal, type RootState as RootStateGL } from "@react-three/fiber"
+import { useFrame, useThree, createPortal } from "@react-three/fiber"
 import { Tunnel, type RootState } from "@/components/main-canvas-tunnel"
 import { useInView } from "@/utils/screen"
 import { applyViewOffset, setIsRendered } from "./utils"
+import type { ComputeFunction, RootState as RootStateGL } from "@react-three/fiber"
 
 // inspirations:
 // - https://github.com/mrdoob/three.js/blob/dev/examples/webgpu_multiple_canvas.html
@@ -52,6 +53,18 @@ interface CanvasTargetInnerProps extends CanvasTargetViewProps {
 
 type Size = { width: number; height: number }
 
+// The R3F default uses the size of the main canvas (fullscreen), but this one can be smaller (e.g. split view).
+// Other targets (chat, ui above the canvas): no raycasting
+const computePointer: ComputeFunction = (event, state) => {
+  const canvas = state.scene.userData.canvasTarget?.domElement as HTMLCanvasElement | undefined
+  if (!canvas || event.target !== canvas) return
+  const { left, top, width, height } = canvas.getBoundingClientRect()
+  const x = (event.clientX - left) / width
+  const y = (event.clientY - top) / height
+  state.pointer.set(x * 2 - 1, -y * 2 + 1)
+  state.raycaster.setFromCamera(state.pointer, state.camera)
+}
+
 function CanvasTargetInner(props: CanvasTargetInnerProps) {
   const { canvasRef, children, onFirstRender, ...otherProps } = props
   const [canvasTarget, setCanvasTarget] = useState<CanvasTarget | null>(null)
@@ -80,6 +93,7 @@ function CanvasTargetInner(props: CanvasTargetInnerProps) {
         {children}
       </Container>,
       virtualScene,
+      { events: { compute: computePointer } },
     )
   )
 }
