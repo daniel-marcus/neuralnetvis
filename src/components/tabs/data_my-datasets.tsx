@@ -2,7 +2,7 @@ import * as tf from "@tensorflow/tfjs"
 import { deleteDB } from "idb"
 import { DB_PREFIX, getAll } from "@/data/db"
 import { clearStatus, setStatus, useCurrScene } from "@/store"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { CollapsibleWithTitle } from "../ui-elements"
 import { datasets } from "@/data/datasets"
 import { getDsPath, resetData, getDsMetaFromDb } from "@/data/dataset"
@@ -14,10 +14,10 @@ export const MyDatasets = () => {
   const ds = useCurrScene((s) => s.ds)
   const totalSamples = useCurrScene((s) => s.totalSamples())
   const [savedDatasets, setSavedDatasets] = useState<DatasetMeta[]>([])
-  const updateDatasets = () => getDsMetasFromDb().then(setSavedDatasets)
+  const updateDatasets = useCallback(() => getDsMetasFromDb().then(setSavedDatasets), [])
   useEffect(() => {
     updateDatasets()
-  }, [])
+  }, [updateDatasets])
   const router = useRouter()
   const removeDataset = async (dsKey: string) => {
     const fullName = `${DB_PREFIX}${dsKey}`

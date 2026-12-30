@@ -14,6 +14,7 @@ export function useAnimatedPosition(position: number[], speed = 0.4) {
   const targetPos = useMemo(() => new THREE.Vector3(...position), [position])
   useEffect(() => {
     requestAnimationFrame(invalidate)
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- start the animation to the new position
   }, [targetPos, invalidate])
   useFrame(() => {
     if (ref.current && !targetPos.equals(currentPosition.current)) {
@@ -232,6 +233,7 @@ export function useSize(ref: React.RefObject<THREE.Object3D | null>, padding = 0
     bBox.getSize(sizeVec)
     // value comes from ref, so state setting in effect is ok (https://react.dev/reference/eslint-plugin-react-hooks/lints/set-state-in-effect#valid)
     setSize([sizeVec.x + padding, sizeVec.y + padding, sizeVec.z + padding])
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- measure again after layout changes
   }, [ref, bBox, sizeVec, padding, neuronSpacing])
   return size
 }

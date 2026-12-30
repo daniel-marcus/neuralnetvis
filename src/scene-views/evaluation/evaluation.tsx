@@ -28,6 +28,7 @@ function useEvaluation() {
   const isTraining = useSceneStore((s) => s.isTraining)
   const setEvaluation = useSceneStore((s) => s.setEvaluation)
   const resetEvaluation = useSceneStore((s) => s.resetEvaluation)
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reset for other data
   useEffect(() => () => resetEvaluation(), [ds, subset, resetEvaluation])
   useEffect(() => {
     if (!ds || !model || isTraining) return // evaluate after training, not during

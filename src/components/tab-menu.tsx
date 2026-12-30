@@ -28,6 +28,7 @@ export const TabMenu = () => {
   const currTabs = useMemo(() => (isPlayMode ? playTabs : rootTabs), [isPlayMode])
   useEffect(() => {
     setTab(null)
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- close the tab when the mode changes
   }, [isPlayMode, setTab])
   const pathname = usePathname()
 

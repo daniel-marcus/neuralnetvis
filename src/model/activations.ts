@@ -107,6 +107,7 @@ export function ActivationUpdater({ layers, isPaused = false }: ActivationUpdate
       latestSampleIdx.current = -1
       source?.reset() // e.g. new LoRA adapter: same model, new outputs
     }
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- maybeUpdate changes with the model
   }, [maybeUpdate, source])
 
   // at most one update at a time: otherwise fast input (typing, autocomplete) queues up forward passes that block the

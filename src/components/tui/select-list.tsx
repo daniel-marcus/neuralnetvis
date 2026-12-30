@@ -30,6 +30,7 @@ export function SelectList(props: SelectListProps) {
   const selectedValue = options[selectedIdx]?.value
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: "nearest" })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- follow the selection
   }, [selectedValue])
   if (!options.length) return <div className="text-muted">no matches</div>
   const width = Math.max(...options.map((o) => getLabel(o).length)) + 2

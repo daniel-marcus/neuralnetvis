@@ -70,6 +70,7 @@ function SampleViewer_() {
   }, [])
   useEffect(() => {
     scrollElRef.current?.scrollTo({ left: 0, behavior: "smooth" })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- back to the start for new samples
   }, [idxs])
   const followRef = useRef(0) // animation frame id
   useEffect(() => {

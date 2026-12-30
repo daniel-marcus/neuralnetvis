@@ -12,7 +12,6 @@ export interface RecorderProps {
 export type CaptureFunc = (video: HTMLVideoElement) => Promise<SampleRaw["X"] | undefined>
 
 export function useCaptureLoop(stream: MediaStream | null | undefined, capture: CaptureFunc) {
-  const ds = useSceneStore((s) => s.ds)
   const setCustomSample = useSceneStore((s) => s.setCustomSample)
   const videoRef = useSceneStore((s) => s.videoRef)
   useEffect(() => {
@@ -35,7 +34,7 @@ export function useCaptureLoop(stream: MediaStream | null | undefined, capture: 
     }
     captureLoop()
     return () => cancelAnimationFrame(animationFrame)
-  }, [stream, videoRef, capture, ds, setCustomSample])
+  }, [stream, videoRef, capture, setCustomSample])
 }
 
 export function DefaultVideoCapture({ stream }: RecorderProps) {

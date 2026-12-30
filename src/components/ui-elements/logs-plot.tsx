@@ -46,7 +46,7 @@ function useLogs() {
   return [logs, currMetrics] as const
 }
 
-type MouseXY = { x: number; y: number }
+type MouseXY = { x: number; y: number; canvasWidth: number }
 
 function useMousePos() {
   const [mouseXY, setMouseXY] = useState<MouseXY | null>(null)
@@ -55,7 +55,7 @@ function useMousePos() {
     const rect = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
-    setMouseXY({ x, y })
+    setMouseXY({ x, y, canvasWidth: rect.width })
   }, [])
 
   const handlers = {
@@ -78,11 +78,6 @@ function useTooltip(
   const [mouseXY, handlers] = useMousePos()
   const tooltipRef = useRef<HTMLDivElement>(null)
   const dotRef = useRef<HTMLDivElement>(null)
-  const [canvasRect, setCanvasRect] = useState<DOMRect | null>(null)
-
-  useLayoutEffect(() => {
-    setCanvasRect(() => canvasRef.current?.getBoundingClientRect() ?? null)
-  }, [canvasRef, mouseXY])
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current
@@ -106,9 +101,9 @@ function useTooltip(
   }, [mouseXY, logs, positions, canvasRef])
 
   const tooltipText = useMemo(() => {
-    if (!canvasRect || !mouseXY) return null
-    const { x } = mouseXY
-    const i = Math.floor((x / canvasRect.width) * logs.length)
+    if (!mouseXY) return null
+    const { x, canvasWidth } = mouseXY
+    const i = Math.floor((x / canvasWidth) * logs.length)
     const log = logs[i]
     if (!log) return null
     const ep = log.epoch + 1
@@ -116,7 +111,7 @@ function useTooltip(
     const getVal = (val?: number) => val?.toPrecision(3)
     const data = Object.fromEntries(METRICS.map((m) => [m, getVal(log[m])]))
     return <Table title={<strong>{t}</strong>} data={data} />
-  }, [canvasRect, mouseXY, logs])
+  }, [mouseXY, logs])
 
   const dot = !!tooltipText && <Dot ref={dotRef} />
   const tooltip = <Tooltip ref={tooltipRef}>{tooltipText}</Tooltip>

@@ -185,7 +185,7 @@ describe("/tools", () => {
     expect(getMarkers()).toMatchObject({ files: "on", write_file: "on" })
     run("/tools files")
     expect(getMarkers()).toMatchObject({ files: "off", run_python: "on", bash: "off" })
-    expect(Object.keys(getChat().toolSwitches).sort()).toEqual([...fileTools].sort())
+    expect(Object.keys(getChat().toolSwitches).toSorted()).toEqual(fileTools.toSorted())
   })
 })
 

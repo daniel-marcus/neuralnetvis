@@ -14,12 +14,12 @@ const getTask = (name: string) => tasks.find((t) => t.name === name)!
 
 describe("tasks", () => {
   it.each(cases)("%s #%i passes only with the solution", (name, seed) => {
-    const { files, solution, check } = getTask(name).create(seed)
-    expect(check({ answer: "", files, toolCalls: [] })).toBeTruthy()
+    const { files: taskFiles, solution, check } = getTask(name).create(seed)
+    expect(check({ answer: "", files: taskFiles, toolCalls: [] })).toBeTruthy()
     expect(
       check({
         answer: solution.answer ?? "",
-        files: { ...files, ...solution.files },
+        files: { ...taskFiles, ...solution.files },
         toolCalls: solution.toolCalls ?? [],
       }),
     ).toBeUndefined()

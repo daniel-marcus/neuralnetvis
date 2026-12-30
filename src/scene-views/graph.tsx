@@ -48,6 +48,7 @@ export const Graph = () => {
       .strength(2)
       .distance((link: Link) => (link.isResidual ? 300 : 1))
     // return () => fg.resetCountdown()
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- apply the forces to the new graph
   }, [graph])
 
   return (

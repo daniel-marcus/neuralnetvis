@@ -60,6 +60,7 @@ export function ChatDock({ inputRef, onSubmitted }: ChatDockProps) {
 
   const command = menu?.command
   const onOpen = menu?.onOpen
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- call it for every opened command
   useEffect(() => onOpen?.(), [command, onOpen])
 
   useEffect(() => () => getChat().update({ panel: undefined, notice: undefined }), [])

@@ -10,10 +10,11 @@ import type { Log } from "./checks"
 
 const VOCAB = 300 // more than a block of the sampler, and not a multiple of it
 
+const apply = (layer: tf.layers.Layer, x: tf.SymbolicTensor | tf.SymbolicTensor[]) =>
+  layer.apply(x) as tf.SymbolicTensor
+
 function createDecoder() {
   const input = tf.input({ shape: [8], dtype: "int32" })
-  const apply = (layer: tf.layers.Layer, x: tf.SymbolicTensor | tf.SymbolicTensor[]) =>
-    layer.apply(x) as tf.SymbolicTensor
   let x = apply(tf.layers.embedding({ inputDim: VOCAB, outputDim: 64 }), input)
   for (let i = 0; i < 2; i++) {
     const h = apply(RMSNormalization.constructorFunc({}), x)
@@ -51,6 +52,10 @@ async function collect(tokens: AsyncGenerator<number, void>, onToken?: (tokens: 
   }
   return all
 }
+
+const same = (a: number[], b: number[]) => a.length === b.length && a.every((t, i) => t === b[i])
+
+const formatProbs = (ps: number[]) => ps.map((p) => p.toFixed(3)).join(" ")
 
 export async function runSamplerChecks(log: Log) {
   const result = { passed: 0, failed: [] as string[] }
@@ -120,8 +125,7 @@ export async function runSamplerChecks(log: Log) {
     const numOthers = [...counts.keys()].filter((token) => !likely.includes(token)).length
     // more than 4 standard deviations
     const isClose = actual.every((p, i) => Math.abs(p - expected[i]) < 0.035)
-    const format = (ps: number[]) => ps.map((p) => p.toFixed(3)).join(" ")
-    const info = `${format(actual)}, expected ${format(expected)}, ${numOthers} unlikely tokens`
+    const info = `${formatProbs(actual)}, expected ${formatProbs(expected)}, ${numOthers} unlikely tokens`
     check(`probabilities, temperature ${temperature}`, isClose && !numOthers, info)
     sampler.dispose()
     tf.dispose([...pending, samples, logits])
@@ -133,7 +137,6 @@ export async function runSamplerChecks(log: Log) {
   const prompt = Array.from({ length: 200 }, (_, i) => (i * i + 3) % VOCAB) // two chunks
   const inJs = (text: number[], maxTokens: number, options: SamplingOptions) =>
     collect((tokenModel as unknown as JsLoop).generateInJs(text, maxTokens, options))
-  const same = (a: number[], b: number[]) => a.length === b.length && a.every((t, i) => t === b[i])
 
   const options = { temperature: 0, repetitionPenalty: 3 } // high: not always the same few tokens
   const expected = await inJs(prompt, 60, options)

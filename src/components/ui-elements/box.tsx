@@ -45,6 +45,7 @@ function useSwipeClose(onClose: () => void, isShown: boolean) {
   const [{ y }, api] = useSpring(() => ({ y: 0 }))
   useEffect(() => {
     api.start({ y: 0 })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reset the swipe position on open/close
   }, [isShown, api])
   const bind = useDrag(
     ({ event, offset: [, oy], movement: [, my], velocity: [, vy], down, first }) => {

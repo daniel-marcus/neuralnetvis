@@ -199,8 +199,8 @@ describe("TfjsTokenModel with a tap", () => {
     // max. difference to a full forward pass with all tokens
     const getDiff = () =>
       tf.tidy(() => {
-        const text = tokens.slice(0, window.end)
-        const padded = [...text, ...Array<number>(length + 8 - text.length).fill(0)]
+        const seen = tokens.slice(0, window.end)
+        const padded = [...seen, ...Array<number>(length + 8 - seen.length).fill(0)]
         const input = tf.tensor2d([padded], undefined, "int32")
         const outputs = [1, 2, 3].map((i) => longModel.layers[i].output as tf.SymbolicTensor)
         const expected = tf.model({ inputs: longModel.inputs, outputs }).predict(input)
@@ -269,7 +269,11 @@ describe("getTappedChunk", () => {
       chunks.push([chunk.end - end, chunk.isTapped])
       end = chunk.end
     }
-    expect(chunks.slice(0, 7)).toEqual([...Array(5).fill([128, false]), [104, false], [28, true]])
+    expect(chunks.slice(0, 7)).toEqual([
+      ...Array.from({ length: 5 }, () => [128, false]),
+      [104, false],
+      [28, true],
+    ])
     expect(chunks.at(-1)).toEqual([4, true])
   })
 })

@@ -19,6 +19,7 @@ export function useTraining(model?: tf.LayersModel, ds?: Dataset, hasKey = true)
   const isActive = useSceneStore((s) => s.isActive)
   useKeyCommand("t", toggleTraining, isActive && hasKey)
   const resetTrainCounts = useSceneStore((s) => s.resetTrainCounts)
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reset for a new model
   useEffect(() => resetTrainCounts(), [model, resetTrainCounts])
   useLora(ds)
   useEffect(() => {

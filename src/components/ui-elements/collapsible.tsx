@@ -52,16 +52,19 @@ export function Collapsible({
   animate = true,
   className = "",
 }: CollapsibleProps) {
-  const ref = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(500)
   useLayoutEffect(() => {
-    setHeight(() => {
-      return ref.current?.scrollHeight || 500
-    })
-  }, [children])
+    const content = contentRef.current
+    if (!content) return
+    const updateHeight = () => setHeight(content.scrollHeight || 500)
+    updateHeight()
+    const observer = new ResizeObserver(updateHeight)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
   return (
     <div
-      ref={ref}
       className={`transition-height ${
         isOpen ? "max-h-(--collapsible-max-h)" : "max-h-0 overflow-hidden"
       } ${!animate ? "duration-0" : "duration-200"} ${className} ease-linear`}
@@ -71,7 +74,7 @@ export function Collapsible({
         } as React.CSSProperties
       }
     >
-      {children}
+      <div ref={contentRef}>{children}</div>
     </div>
   )
 }

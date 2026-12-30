@@ -6,7 +6,7 @@ import { applyViewOffset, setIsRendered } from "./utils"
 import { type RootState, Tunnel } from "@/components/main-canvas-tunnel"
 import type { ComputeFunction } from "@react-three/fiber"
 
-/* eslint-disable react-hooks/refs, react-hooks/immutability, react-hooks/exhaustive-deps, @typescript-eslint/no-unused-vars */
+/* eslint-disable react-hooks/refs, react-hooks/immutability, react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies, @typescript-eslint/no-unused-vars */
 
 // drei/View component adapted for WebGPURenderer
 // original: https://github.com/pmndrs/drei/blob/master/src/web/View.tsx

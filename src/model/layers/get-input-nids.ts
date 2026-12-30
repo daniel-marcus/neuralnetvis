@@ -32,7 +32,7 @@ export const getGlobalPoolingInputNids: GetInputNidsFunc = (_, nIdx, prevLayer, 
   const prevShape = prevLayer.outputShape as number[]
   const channels = prevShape[prevShape.length - 1]
   const numPositions = getUnits(prevLayer) / channels
-  return Array.from({ length: numPositions }, (_, pos) =>
+  return Array.from({ length: numPositions }, (__, pos) =>
     getNid(prevLayerIdx, pos * channels + nIdx),
   )
 }

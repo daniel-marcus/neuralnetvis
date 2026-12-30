@@ -20,10 +20,11 @@ import type { Log } from "./checks"
 const [VOCAB, SEQ_LEN, DIM] = [50, 100, 64]
 const MAX_PAGE_UNITS = (128 * 1024 * 1024) / 4
 
+const apply = (layer: tf.layers.Layer, x: tf.SymbolicTensor | tf.SymbolicTensor[]) =>
+  layer.apply(x) as tf.SymbolicTensor
+
 function createDecoder(length = SEQ_LEN) {
   const input = tf.input({ shape: [length], dtype: "int32" })
-  const apply = (layer: tf.layers.Layer, x: tf.SymbolicTensor | tf.SymbolicTensor[]) =>
-    layer.apply(x) as tf.SymbolicTensor
   let x = apply(tf.layers.embedding({ inputDim: VOCAB, outputDim: DIM }), input)
   for (let i = 0; i < 2; i++) {
     const h = apply(RMSNormalization.constructorFunc({}), x)

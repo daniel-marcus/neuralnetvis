@@ -17,6 +17,7 @@ export function modelFiles(): Plugin {
   return {
     name: "model-files",
     configureServer(server) {
+      // oxlint-disable-next-line oxc/no-async-endpoint-handlers -- handles its errors itself (try/catch)
       server.middlewares.use("/huggingface", async (req, res) => {
         const urlPath = (req.url ?? "").split("?")[0]
         const match = FILE_PATH.exec(urlPath)

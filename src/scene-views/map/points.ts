@@ -12,16 +12,9 @@ export function usePoints() {
   const [minY, setMinY] = useState<number>(0)
   const ds = useSceneStore((s) => s.ds)
   const subset = useSceneStore((s) => s.subset)
-  const batchCount = useSceneStore((s) => s.batchCount)
-  useEffect(() => {
-    async function reset() {
-      setPoints(null)
-      setMinY(0)
-    }
-    reset()
-  }, [subset])
   useEffect(() => {
     if (!backendReady) return
+    let cancelled = false
     async function getPoints() {
       if (!ds) return
       const data = await getDbDataAsTensors(ds, subset, { returnRawX: true })
@@ -53,6 +46,7 @@ export function usePoints() {
             yNorm: yNorm[i],
           }
         })
+        if (cancelled) return // e.g. subset changed in the meantime
         setMinY(newMinY)
         setPoints(newPoints)
       } catch (e) {
@@ -66,6 +60,11 @@ export function usePoints() {
       }
     }
     getPoints()
-  }, [subset, batchCount, ds, backendReady])
+    return () => {
+      cancelled = true
+      setPoints(null)
+      setMinY(0)
+    }
+  }, [subset, ds, backendReady])
   return [points, minY] as const
 }

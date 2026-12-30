@@ -10,8 +10,11 @@ import { hasPlaceholders } from "@/model/packed/placeholder"
 
 export function MyModels() {
   const model = useCurrScene((s) => s.model)
-  const [updTrigger, setUpdTrigger] = useState(0)
-  const updateList = useCallback(() => setUpdTrigger((t) => t + 1), [])
+  const [savedModels, setSavedModels] = useState<string[]>([])
+  const updateList = useCallback(() => getModelNamesFromDb().then(setSavedModels), [])
+  useEffect(() => {
+    updateList()
+  }, [updateList])
   const [showImportForm, setShowImportForm] = useState(false)
   const defaultName = useCurrScene((s) => `my_${s.ds?.key ?? ""}_model`)
   const [modelName, setModelName] = useState<string>(defaultName)
@@ -35,7 +38,7 @@ export function MyModels() {
   return (
     <CollapsibleWithTitle title="my models" border={false} collapsed>
       <InputRowsWrapper>
-        <SavedModels updTrigger={updTrigger} />
+        <SavedModels savedModels={savedModels} updateList={updateList} />
         <div className="flex justify-between gap-2">
           <TextInput onChange={setModelName} value={modelName} />
           <div className="flex gap-2">
@@ -62,13 +65,12 @@ const exportModel = async (modelKey: string) => {
   await model.save(`downloads://${modelKey}`)
 }
 
-function SavedModels({ updTrigger }: { updTrigger: number }) {
-  const [savedModels, setSavedModels] = useState<string[]>([])
-  const updateModelList = () => getModelNamesFromDb().then(setSavedModels)
-  useEffect(() => {
-    updateModelList()
-  }, [updTrigger])
+interface SavedModelsProps {
+  savedModels: string[]
+  updateList: () => void
+}
 
+function SavedModels({ savedModels, updateList }: SavedModelsProps) {
   const _setModel = useCurrScene((s) => s._setModel)
   const [setModel] = useModelTransition(_setModel)
 
@@ -78,7 +80,7 @@ function SavedModels({ updTrigger }: { updTrigger: number }) {
   }
   const removeModel = async (modelName: string) => {
     await tf.io.removeModel(`indexeddb://${modelName}`)
-    updateModelList()
+    updateList()
   }
   if (!savedModels.length) return null
   return (

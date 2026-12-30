@@ -10,6 +10,12 @@
     "no-underscore-dangle": "off",
     "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }]
   },
+  "overrides": [
+    {
+      "files": ["**/*.test.{ts,tsx}"],
+      "rules": { "unicorn/consistent-function-scoping": "off" }
+    }
+  ],
   "env": {
     "builtin": true
   }

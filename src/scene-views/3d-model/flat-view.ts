@@ -10,7 +10,6 @@ const FLAT_VIEW_CAMERA_X = -40
 export function useFlatView() {
   const isActive = useSceneStore((s) => s.vis.flatView)
   const setVisConfig = useSceneStore((s) => s.vis.setConfig)
-  const resetVisConfig = useSceneStore((s) => s.vis.reset)
   const lastFlatCameraX = useRef(FLAT_VIEW_CAMERA_X)
   const camera = useThree((s) => s.camera)
   const controls = useThree((s) => s.controls) as OrbitControls
@@ -38,5 +37,5 @@ export function useFlatView() {
       )
       setVisConfig({ xShift, yShift, zShift })
     }
-  }, [isActive, setVisConfig, resetVisConfig, camera, controls])
+  }, [isActive, setVisConfig, camera, controls])
 }

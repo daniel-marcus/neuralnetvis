@@ -134,6 +134,7 @@ export function PromptInput({
     },
   }))
 
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- every new value is an activity
   useEffect(() => onActivity?.(), [value, onActivity])
 
   useEffect(() => onCaretChange?.(caret), [caret, onCaretChange])
@@ -141,6 +142,7 @@ export function PromptInput({
   // the container may limit the height of several lines
   useEffect(() => {
     if (isMultiline) cursorRef.current?.scrollIntoView({ block: "nearest" })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- follow the cursor
   }, [isMultiline, value, caret])
 
   useEffect(() => {

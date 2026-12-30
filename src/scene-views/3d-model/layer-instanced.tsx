@@ -186,6 +186,7 @@ function useNeuronPositions(props: NeuronLayer, meshRef: MeshRef) {
   useLayoutEffect(() => {
     meshRef.current?.computeBoundingBox()
     meshRef.current?.computeBoundingSphere()
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- measure again after layout changes
   }, [meshRef, layerPos, spacedSize, h, w, c, isRanked])
 
   return positions

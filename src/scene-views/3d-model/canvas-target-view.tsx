@@ -135,6 +135,7 @@ const Container = (props: ContainerProps) => {
   const get = useThree((s) => s.get)
   useEffect(() => {
     get().invalidate()
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- render when the visibility changes
   }, [isParked, inView, get])
 
   useEffect(() => {
