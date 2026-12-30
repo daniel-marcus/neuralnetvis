@@ -32,7 +32,7 @@ export const InstancedLayer = memo(function InstancedLayer(props: InstancedLayer
   const positions = useNeuronPositions(props, meshRef)
   const [material, userData] = useColors(props, channelIdx)
   const eventHandlers = useNeuronInteractions(props.index, channelIdx)
-  const renderOrder = hasColorChannels ? 0 - channelIdx : undefined // reversed render order for color blending
+  const renderOrder = hasColorChannels ? -1 - channelIdx : undefined // reversed render order for color blending, before the other layers
   return (
     <>
       <group ref={measureRef}>

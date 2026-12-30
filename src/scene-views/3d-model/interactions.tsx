@@ -133,8 +133,9 @@ export function LayerInteractions(
       <primitive object={layerHoverGeometry} attach={"geometry"} />
       <meshBasicMaterial
         color="white"
+        visible={isHovered} // not drawn otherwise, but still hit by the raycaster
         transparent
-        opacity={isHovered ? 0.01 : 0}
+        opacity={0.01}
         depthWrite={false}
         // avoid z-fighting with the layer (low depth precision for distant layers)
         polygonOffset

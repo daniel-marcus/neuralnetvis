@@ -109,18 +109,21 @@ export function getTextureMaterial(
   channelIdx: number,
   storageNode: StorageNode,
   scalesNode: StorageNode,
+  hasGaps: boolean, // between the kernels in Conv layers etc.
   shared: boolean,
 ) {
-  if (!shared) return createTextureMaterial(hasColors, channelIdx, storageNode, scalesNode)
+  const create = () =>
+    createTextureMaterial(hasColors, channelIdx, storageNode, scalesNode, hasGaps)
+  if (!shared) return create()
   let cache = sharedTextureMaterials.get(storageNode)
   if (!cache) {
     cache = new Map()
     sharedTextureMaterials.set(storageNode, cache)
   }
-  const key = hasColors ? `color_${channelIdx}` : "default"
+  const key = hasColors ? `color_${channelIdx}` : hasGaps ? "gaps" : "default"
   let material = cache.get(key)
   if (!material) {
-    material = createTextureMaterial(hasColors, channelIdx, storageNode, scalesNode)
+    material = create()
     isShared.add(material)
     cache.set(key, material)
   }
@@ -136,13 +139,20 @@ function createTextureMaterial(
   channelIdx: number,
   storageNode: StorageNode,
   scalesNode: StorageNode,
+  hasGaps: boolean,
 ) {
+  // opaque (the gaps are discarded): drawn front to back, so that covered layers don't have to be shaded
   const material = hasColors
     ? new THREE.MeshBasicNodeMaterial({ blending: THREE.AdditiveBlending })
     : new THREE.MeshStandardNodeMaterial()
-  material.transparent = !hasColors // transparency needed for gaps between kernels in Conv layers etc.
   if (hasColors) setChannelOffset(material, channelIdx)
-  material.colorNode = activationColorTexture(hasColors, channelIdx, storageNode, scalesNode)
+  material.colorNode = activationColorTexture(
+    hasColors,
+    channelIdx,
+    storageNode,
+    scalesNode,
+    hasGaps,
+  )
   return material
 }
 
@@ -151,6 +161,7 @@ function activationColorTexture(
   channelIdx: number,
   storageNode: StorageNode,
   scalesNode: StorageNode,
+  hasGaps: boolean,
   cellGap = 1,
 ) {
   const posBase = hasColors ? colorBases[channelIdx] : basePos
@@ -162,7 +173,9 @@ function activationColorTexture(
     const channels = texUniform("channels")
 
     const uvNode = uv()
-    const fragCoord = floor(uvNode.mul(vec2(texUniform("texWidth"), texUniform("texHeight"))))
+    const texSize = vec2(texUniform("texWidth"), texUniform("texHeight"))
+    // clamp: uv = 1 at the edges would be outside of the last cell
+    const fragCoord = clamp(floor(uvNode.mul(texSize)), vec2(0), texSize.sub(1))
 
     const tileWidth = width.add(cellGap)
     const tileHeight = height.add(cellGap)
@@ -171,13 +184,16 @@ function activationColorTexture(
     const tileY = floor(fragCoord.y.div(tileHeight))
     const channel = floor(tileY.mul(texUniform("gridCols")).add(tileX))
 
-    If(channel.greaterThanEqual(channels), () => Discard())
+    // without gaps: no discard, it would prevent hidden surface removal on tile-based GPUs (Apple, mobile)
+    if (hasGaps) If(channel.greaterThanEqual(channels), () => Discard())
 
     const localX = floor(mod(fragCoord.x, tileWidth))
     const localY = floor(mod(fragCoord.y, tileHeight))
 
-    If(localX.greaterThanEqual(width), () => Discard())
-    If(localY.greaterThanEqual(height), () => Discard())
+    if (hasGaps) {
+      If(localX.greaterThanEqual(width), () => Discard())
+      If(localY.greaterThanEqual(height), () => Discard())
+    }
 
     /*
     return vec3(  // DEBUG: use this to visualize the grid
@@ -201,7 +217,7 @@ function activationColorTexture(
       ? normalizedActivation(storageNode, scalesNode, idxWithOffset)
       : texture((object.userData as UserDataTextured).actTexture).r // TODO: find a way to use activations w/ idx (bufferAttribute/uniformArray) in WebGL
 
-    if (!isWebGPUBackend(backend)) {
+    if (hasGaps && !isWebGPUBackend(backend)) {
       If(normalizedNode.lessThanEqual(-900.0), () => {
         // -999.0 used as marker for empty (transparent) pixels
         Discard()

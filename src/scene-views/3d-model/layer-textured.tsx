@@ -34,7 +34,7 @@ export const TexturedLayer = memo(function TexturedLayer(props: TexturedLayerPro
   const [texture, material, userData] = useActivationTexture(props)
   const { size, spacedSize } = useNeuronSpacing(props.meshParams)
   const geometry = useCachedGeometry(texture)
-  const renderOrder = hasColorChannels ? 0 - channelIdx : undefined // reversed render order for color blending
+  const renderOrder = hasColorChannels ? -1 - channelIdx : undefined // reversed render order for color blending, before the other layers
   return (
     <mesh
       name={`${props.lid}_channel_${channelIdx}_tex`}
@@ -80,9 +80,10 @@ function useActivationTexture(layer: TexturedLayerProps) {
         channelIdx,
         page.storageNode,
         scales.storageNode,
+        channels > 1,
         isWebGPU,
       ),
-    [hasColorChannels, channelIdx, page, scales, isWebGPU],
+    [hasColorChannels, channelIdx, page, scales, channels, isWebGPU],
   )
   useEffect(() => {
     return () => releaseTextureMaterial(material)

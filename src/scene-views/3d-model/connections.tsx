@@ -69,7 +69,7 @@ export const HoverConnections = ({ neuron }: { neuron?: NeuronStateful }) => {
     })
     const lineSegments = new LineSegments2(geometry, material)
     lineSegments.frustumCulled = false // bounding volumes are not updated
-    lineSegments.renderOrder = 1 // after the (transparent) textured layers, which would cover the lines otherwise
+    lineSegments.renderOrder = 1 // after the other transparent objects
     lineSegments.raycast = () => {}
     lineSegments.visible = false
     return lineSegments
