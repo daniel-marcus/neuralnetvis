@@ -65,7 +65,7 @@
     "jszip": "^3.10.2",
     "just-bash": "^3.6.5",
     "lodash.throttle": "^4.1.1",
-    "marked": "^18.4.4",
+    "marked": "^18.4.5",
     "next": "^16.5.3",
     "npyjs": "^1.2.0",
     "r3f-forcegraph": "^1.2.1",
